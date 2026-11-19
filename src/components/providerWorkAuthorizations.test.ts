@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { BudgetRowCell } from '../pages/project-detail/BudgetRowCell';
 import { ProviderAuthorizationDetails } from './ProviderAuthorizationDetails';
-import { authorizationWorkNames, isCurrentPayoutAuthorization, type WorkAuthorization } from '../lib/providerWorkAuthorizations';
+import { authorizationCoversLine, authorizationWorkNames, isCurrentPayoutAuthorization, type WorkAuthorization } from '../lib/providerWorkAuthorizations';
 const authorization: WorkAuthorization = { id: 'signed', valid: true, status: 'active', effectiveRoles: ['invoice', 'payment'],
   content: { validity: 'until_revoked', workKeys: ['p/areaExpenses/work'], party: { name: 'Tercero autorizado', cuit: '20333333334', holder: 'Titular autorizado', cbu: 'THIRD-PARTY-CBU', alias: 'THIRD-PARTY-ALIAS' } } };
 const render = (a: WorkAuthorization, canSeeBankDetails = true) => renderToStaticMarkup(createElement(ProviderAuthorizationDetails, { authorization: a, providerId: 'supplier', canSeeBankDetails }));
@@ -25,6 +25,16 @@ test('el indicador de tercero aparece en el gasto, también cuando la fila no es
   assert.match(html, /Facturación y cobro por tercero/);
   assert.match(html, /Ver cuentas y autorización del tercero/);
   assert.doesNotMatch(renderToStaticMarkup(createElement(MemoryRouter, null, createElement(BudgetRowCell, { ...props, item: { ...props.item, thirdPartyPayoutRequired: false } }))), /Facturación y cobro por tercero/);
+});
+test('una sustitución parcial conserva sólo el alcance vigente para seleccionar facturas y pagos', () => {
+  const work = { projectId: 'p', collectionName: 'areaExpenses', expenseId: 'work', projectName: 'Proyecto', description: 'Trabajo anterior' };
+  const other = { ...work, expenseId: 'other', description: 'Trabajo vigente' };
+  const partial = { ...authorization, content: { ...authorization.content, workKeys: ['p/areaExpenses/work', 'p/areaExpenses/other'] },
+    effectiveWorkKeys: ['p/areaExpenses/other'], supersededWorkKeys: ['p/areaExpenses/work'] };
+  assert.equal(authorizationCoversLine(partial, work), false);
+  assert.equal(authorizationCoversLine(partial, other), true);
+  assert.deepEqual(authorizationWorkNames(partial, [work, other]), ['Proyecto · Trabajo vigente']);
+  assert.match(render({ ...partial, valid: false, effectiveWorkKeys: [] }), /Reemplazada por una firma posterior/);
 });
 test('los proyectos y trabajos mostrados corresponden a los incluidos en la declaración', () => {
   assert.deepEqual(authorizationWorkNames(authorization, [{ projectId: 'p', collectionName: 'areaExpenses', expenseId: 'work', projectName: 'Proyecto visible', description: 'Trabajo declarado' }, { projectId: 'other', collectionName: 'areaExpenses', expenseId: 'work', projectName: 'Ajeno', description: 'No incluido' }]), ['Proyecto visible · Trabajo declarado']);

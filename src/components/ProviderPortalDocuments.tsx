@@ -14,8 +14,8 @@ export function ProviderPortalDocuments({ documents, declarations, providerId, p
   const standalone = documents.filter(doc => !declarations.some(d => declarationDocument(d, [doc], providerId)));
   const declarationCards = declarations.map(d => ({ d, doc: declarationDocument(d, documents, providerId) }));
   const activeDeclarations = declarationCards.filter(({ d, doc }) => !(provider && outdatedProfileDeclaration(d, provider)) && (declarationPresentation(d, providerType, doc).action || d.applicationIssue));
-  const currentPermissions = declarationCards.filter(({ d }) => d.kind === 'third_party' && d.status === 'active' && d.thirdPartyCurrent !== false);
-  const history = declarationCards.filter(item => !activeDeclarations.includes(item) && !currentPermissions.includes(item));
+  const currentThirdParty = declarationCards.filter(({ d }) => d.kind === 'third_party' && (d.effectiveWorkKeys?.length ?? (d.status === 'active' && d.thirdPartyCurrent !== false ? 1 : 0)) > 0);
+  const history = declarationCards.filter(item => !activeDeclarations.includes(item) && !currentThirdParty.includes(item));
   const card = (doc: any) => {
     const pending = needsPortalSignature(doc);
     return <article key={doc.id} className={`portal-panel space-y-2 sm:space-y-3 ${pending ? 'border-amber-200' : ''}`}>
@@ -53,10 +53,10 @@ export function ProviderPortalDocuments({ documents, declarations, providerId, p
       {d.status === 'active' && <p>{d.content.validity === 'until_revoked' ? 'Vigente hasta que lo revoques' : `Fecha de vencimiento ${d.content.expiresOn}`}</p>}
       {!!d.content.workDetails?.length && <details className="portal-details rounded-lg bg-slate-50 px-2.5 py-1.5">
         <summary>{d.content.workDetails.length} {d.content.workDetails.length === 1 ? 'trabajo incluido' : 'trabajos incluidos'}</summary>
-        <ul className="space-y-1 py-1 pl-3">{d.content.workDetails.map((work: { key: string; projectName?: string; description?: string }) =>
+        <ul className="space-y-1 py-1 pl-3">{d.content.workDetails.filter((work: { key: string }) => !d.effectiveWorkKeys?.length || d.effectiveWorkKeys.includes(work.key)).map((work: { key: string; projectName?: string; description?: string }) =>
           <li key={work.key}><strong>{work.projectName || 'Proyecto sin nombre'}</strong> · {work.description || 'Trabajo sin descripción'}</li>)}</ul>
       </details>}
-      {d.thirdPartyCurrent !== false && ['active', 'pending_review'].includes(d.status) && <button disabled={busy} className="portal-button" onClick={() => onRevoke(d.id)}>Revocar permiso</button>}
+      {d.thirdPartyCurrent !== false && (d.status === 'pending_review' || d.status === 'active' && (d.effectiveWorkKeys?.length ?? 1) > 0) && <button disabled={busy} className="portal-button" onClick={() => onRevoke(d.id)}>Revocar permiso</button>}
     </div>}
   </ProviderDeclarationCard>;
   const projects = (items: any[]) => groupPortalDocumentsByProject(items).map(group => <details key={group.key} aria-label={group.name} open={group.documents.some(needsPortalSignature) || undefined} className="group rounded-xl border border-slate-200 bg-slate-50/70 p-2 sm:rounded-2xl sm:p-4">
@@ -76,7 +76,7 @@ export function ProviderPortalDocuments({ documents, declarations, providerId, p
     ].map(category => {
       const needs = category.docs.filter(needsPortalSignature), done = category.docs.filter(doc => !needsPortalSignature(doc));
       const active = category.statements.filter(item => activeDeclarations.includes(item)), old = category.statements.filter(item => history.includes(item));
-      const current = category.statements.filter(item => currentPermissions.includes(item));
+      const current = category.statements.filter(item => currentThirdParty.includes(item));
       const total = category.docs.length + category.statements.length, attention = needs.length + active.length;
       if (!total && category.key === 'profile') return null;
       return <details key={category.key} id={`provider-documents-${category.key}`} aria-label={category.title} open={attention > 0 || undefined} className="portal-details portal-panel scroll-mt-3">

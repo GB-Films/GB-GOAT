@@ -87,11 +87,11 @@ export default function ProviderPortal() {
   const selected = members.find((m) => m.providerId === providerId);
   const pendingCount = pendingPortalSignatureCount(docs);
   const revocableAuthorizations = (view?.declarations || []).filter((d: any) => d.kind === 'third_party'
-    && d.signedAt && d.thirdPartyCurrent !== false && ['active', 'pending_review'].includes(d.status)).map((d: any) => {
-    const works: { projectName?: string; description?: string }[] = Array.isArray(d.content?.workDetails) ? d.content.workDetails : [];
+    && d.signedAt && d.thirdPartyCurrent !== false && (d.status === 'pending_review' || d.status === 'active' && (d.effectiveWorkKeys?.length ?? 1) > 0)).map((d: any) => {
+    const works: { projectName?: string; description?: string }[] = Array.isArray(d.content?.workDetails) ? d.content.workDetails.filter((work: { key: string }) => !d.effectiveWorkKeys || d.effectiveWorkKeys.includes(work.key)) : [];
     const scope = works.length === 1 ? [works[0]?.projectName, works[0]?.description].filter(Boolean).join(' · ')
       : [...new Set(works.map(w => w?.projectName).filter(Boolean))].slice(0, 3).join(', ');
-    return { id: d.id, name: d.content?.party?.name || 'Tercero autorizado', workCount: Array.isArray(d.content?.workKeys) ? d.content.workKeys.length : 0, scope };
+    return { id: d.id, name: d.content?.party?.name || 'Tercero autorizado', workCount: d.effectiveWorkKeys?.length ?? (Array.isArray(d.content?.workKeys) ? d.content.workKeys.length : 0), scope };
   });
   const intakePrefilled = useRef("");
   useEffect(() => {
@@ -172,7 +172,7 @@ export default function ProviderPortal() {
         : 'La firma de esta presentación anterior quedó guardada. Completá la nueva declaración de representación para habilitarte sin esperar una revisión.'); }
       if (signing.declarationKind === 'third_party') {
         if (result.status === 'active') { intakePrefilled.current = ''; setParty((current: any) => ({ ...current, workKeys: [], responsibilityConfirmed: false })); }
-        setTab('Documentos'); setDocumentNotice(declarationCompletionMessage('third_party', result.status));
+        setTab('Documentos'); setDocumentNotice(declarationCompletionMessage('third_party', result.status, result));
         openPortalSection('provider-documents-third-party');
       }
       if (signing.declarationKind === 'cash_receipt') { setTab('Documentos'); setDocumentNotice(result.status === 'signed' ? 'Recibo firmado. Podés descargarlo desde Documentos → Recibos.' : 'Todavía falta completar la firma del recibo.'); } }
@@ -188,12 +188,18 @@ export default function ProviderPortal() {
     setSigning({ preparing: true, title: action === 'prepareProfile' ? input.confirmProfile ? 'Confirmación de mis datos' : 'Actualización de mis datos' : 'Preparando declaración' });
     await run(async () => {
       try {
-      const result = await portalRequest({
-        action,
-        providerId,
-        attemptId: attempts.current.get(key),
-        ...input,
-      });
+      const request = { action, providerId, attemptId: attempts.current.get(key), ...input };
+      let result = await portalRequest(request);
+      if (result.replacement) {
+        if (revision !== preparationRevision.current) return;
+        const work = result.replacement.workCount === 1 ? 'Un trabajo seleccionado ya tiene' : `${result.replacement.workCount} trabajos seleccionados ya tienen`;
+        if (!window.confirm(`${work} una autorización vigente. Al firmar la nueva, se reemplazará sólo en esos trabajos. La anterior quedará en el historial. ¿Querés continuar?`)) {
+          setSigning(null);
+          return;
+        }
+        result = await portalRequest({ ...request, replacementConfirmation: result.replacement.confirmation });
+        if (result.replacement) throw Error('Cambió la autorización vigente. Volvé a revisar los trabajos e iniciá la firma de nuevo.');
+      }
       if (action === 'prepareThirdParty' && result.id) thirdPartyAttempts.current.set(result.id, key);
       let d = result.signingDocument;
       if (!d) { const b = await portalRequest({ action: 'myDocuments' }); setDocs(b.documents); d = b.documents.find((d: any) => d.documentId === result.id); }
@@ -232,7 +238,7 @@ export default function ProviderPortal() {
     try {
       if (recover && doc) await signPortalDocument(doc, { dni: '', typedName: '' });
       const result = await portalRequest({ action: 'completeDeclaration', providerId: doc?.providerId || providerId, declarationId: id });
-      const message = declarationCompletionMessage(kind, result.status);
+      const message = declarationCompletionMessage(kind, result.status, result);
       if (kind === 'profile') { setProfileNotice(message); if (result.status === 'applied') setDraft({}); }
       if (kind === 'third_party' && result.status === 'active') intakePrefilled.current = '';
       return message;

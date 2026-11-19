@@ -5,6 +5,9 @@ import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
 const require = createRequire(new URL('../functions/package.json', import.meta.url));
 const admin = require('firebase-admin');
 const { createProviderPortalAdminHandler } = require('../functions/providerPortalAdmin');
+const { createSignedThirdPartyService } = require('../functions/signedThirdPartyDeclaration');
+const { thirdPartyDeclaration } = require('../functions/providerThirdPartyDeclaration');
+const { hash } = require('../functions/providerPortalModel');
 const projectId = 'demo-goat-work-authorizations';
 if (!process.env.FIRESTORE_EMULATOR_HOST) throw Error('Local emulator required');
 const env = await initializeTestEnvironment({ projectId, firestore: { rules: readFileSync('firestore.rules', 'utf8') } });
@@ -26,8 +29,8 @@ try {
   await db.doc('providers/supplier').set({ type: 'persona', name: 'Prestador' });
   await db.doc('projects/p/areaExpenses/work').set({ providerId: 'supplier', area: 'Arte', total: 10, thirdPartyPayoutRequired: true });
   await db.doc('projects/p/areaExpenses/other').set({ providerId: 'supplier', area: 'Arte', total: 20 });
-  for (const [key, value] of Object.entries({ active: base, revoked: { ...base, status: 'revoked' },
-    expired: { ...base, content: { ...base.content, termsVersion: 'third-party-v3', validity: '', expiresOn: '2026-01-01' } },
+  for (const [key, value] of Object.entries({ active: base, revoked: { ...base, status: 'revoked', proof: { ...base.proof, signedAt: '2026-11-02T12:00:00Z' } },
+    expired: { ...base, proof: { ...base.proof, signedAt: '2026-11-03T12:00:00Z' }, content: { ...base.content, termsVersion: 'third-party-v3', validity: '', expiresOn: '2026-01-01' } },
     partial: { ...base, effectiveRoles: ['payment'] }, signedNotApplied: { ...base, status: 'pending_review' },
     unsigned: { ...base, proof: { complete: false } }, otherWork: { ...base, content: { ...base.content, workKeys: ['p/areaExpenses/other'], party: { ...base.content.party, alias: 'SECRET-OTHER-WORK' } } },
     foreignProvider: { ...base, providerId: 'different' },
@@ -53,8 +56,50 @@ try {
   for (const declarationId of ['otherWork', 'foreignProvider', 'unsigned']) await assert.rejects(call(request('producer', { ...file, declarationId })), /no corresponde/);
   await db.doc('providerPortalDeclarations/multi').set({ ...base, content: { ...base.content, workKeys: ['p/areaExpenses/work', 'foreign/areaExpenses/private'] } });
   assert.equal((await call(request('producer'))).authorizations.find(row => row.id === 'multi').canDownload, false);
+  await db.doc('providerPortalDeclarations/newer').set({ ...base, proof: { ...base.proof, signedAt: '2026-11-05T12:00:00Z' } });
+  const replaced = (await call(request('producer'))).authorizations;
+  assert.deepEqual(replaced.filter(row => row.valid).map(row => row.id), ['newer']);
+  assert.deepEqual(replaced.find(row => row.id === 'active').supersededWorkKeys, ['p/areaExpenses/work']);
+  assert.equal(replaced.find(row => row.id === 'active').content.party.cbu, '');
+  assert.equal(replaced.find(row => row.id === 'active').content.party.alias, '');
+  assert.equal((await call(request('producer', file))).fileName, 'declaracion.pdf', 'previous signed PDF stays downloadable');
+  await db.doc('providerPortalDeclarations/newer').update({ status: 'revoked' });
+  assert.equal((await call(request('producer'))).authorizations.some(row => row.valid), false, 'revocation never restores a replaced authorization');
   await assert.rejects(call(request('producer', { ...file, declarationId: 'multi' })), /otros proyectos/);
   assert.equal((await call(request('admin', { ...file, declarationId: 'multi' }))).fileName, 'declaracion.pdf');
+  const raceProvider = { type: 'persona', name: 'Prueba de orden', dni: '12345678', bankAccount_alias: 'cuenta.propia' };
+  const raceActor = { uid: 'race-user', email: 'race-user@example.test' };
+  const firstWork = 'p/areaExpenses/race-first', secondWork = 'p/areaExpenses/race-second';
+  await db.doc('providers/race-provider').set(raceProvider);
+  await db.doc('providerPortalUsers/race-user/memberships/race-provider').set({ status: 'active', email: raceActor.email });
+  for (const key of [firstWork, secondWork]) await db.doc(`projects/${key}`).set({ providerId: 'race-provider', area: 'Arte', total: 10 });
+  const prepareRace = async (name, keys, signedAt) => {
+    const content = thirdPartyDeclaration(raceProvider, raceActor, { name: 'Tercero de prueba', cuit: '20333333334',
+      cbu: '0000003101234567891235', alias: 'cuenta.autorizada', workKeys: keys, roles: ['invoice', 'payment'], responsibilityConfirmed: true }, [firstWork, secondWork]);
+    const draft = { kind: 'third_party', providerId: 'race-provider', actor: raceActor, content };
+    const ref = db.doc(`providerPortalDeclarations/${name}`);
+    await ref.set({ ...draft, contentHash: hash(draft), status: 'pending_signature', signing: { signedAt, name } });
+    return ref;
+  };
+  const older = await prepareRace('signed-earlier', [firstWork, secondWork], '2026-11-04T10:00:00Z');
+  const newer = await prepareRace('signed-later', [firstWork], '2026-11-04T11:00:00Z');
+  let startOlder, finishOlder;
+  const oldInProgress = new Promise(resolve => { startOlder = resolve; });
+  const allowOldCommit = new Promise(resolve => { finishOlder = resolve; });
+  const signer = createSignedThirdPartyService({ db, clock: () => new Date('2026-11-05T12:00:00Z'),
+    timestamp: admin.firestore.FieldValue.serverTimestamp, sign: { verify: async ({ signedAt, name }, actor, contentHash) => {
+      if (name === older.id) { startOlder(); await allowOldCommit; }
+      return { complete: true, signedAt, signerDni: raceProvider.dni, signedPdfSha256: hash(name), contentHash };
+    } } });
+  const pendingOlder = Promise.all([signer.apply(older), signer.apply(older)]);
+  await oldInProgress;
+  try { await signer.apply(newer); } finally { finishOlder(); }
+  await pendingOlder;
+  for (const [itemId, expected] of [['race-first', newer.id], ['race-second', older.id]]) {
+    const result = await call(request('producer', { providerId: 'race-provider', itemId }));
+    assert.deepEqual(result.authorizations.filter(row => row.valid).map(row => row.id), [expected]);
+  }
+  assert.equal((await db.collection('providerPortalAudit').where('providerId', '==', 'race-provider').get()).size, 2);
   await db.doc('teamAccessEmails/pending@example.test').set({ status: 'pending' });
   await assert.rejects(call(request('pending')), /alta de equipo/);
   await db.doc('projects/p').update({ teamOnboardingBlockedEmails: ['producer@example.test'] });

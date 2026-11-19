@@ -1,6 +1,6 @@
 export type PortalDeclaration = {
   id: string; kind: string; status: string; owned: boolean; signedAt?: string;
-  content: any; applicationIssue?: string; thirdPartyCurrent?: boolean;
+  content: any; applicationIssue?: string; thirdPartyCurrent?: boolean; effectiveWorkKeys?: string[]; supersededWorkKeys?: string[];
 };
 export type DeclarationDocument = {
   id: string; documentId: string; projectId?: string; providerId?: string; portalManaged?: boolean;
@@ -29,24 +29,38 @@ export function declarationPresentation(d: PortalDeclaration, providerType: stri
     pending_signature: 'Falta tu firma', preparing: 'Documento en preparación', pending_review: profile || thirdParty ? 'Firma guardada · falta aplicar' : 'Firmada · pendiente de revisión',
     applied: 'Aplicada', active: 'Vigente', revoked: 'Revocada', rejected: 'Rechazada',
   };
+  const scopeStatus = thirdParty && d.status === 'active' && d.effectiveWorkKeys
+    ? d.effectiveWorkKeys.length === 0 ? d.supersededWorkKeys?.length ? 'Reemplazada' : 'Sin vigencia'
+      : d.supersededWorkKeys?.length ? 'Vigente para algunos trabajos' : undefined
+    : undefined;
   const actionable = d.owned && !legacy && ['pending_signature', 'preparing', ...(profile || thirdParty ? ['pending_review'] : [])].includes(d.status);
   const action = !actionable ? null : doc && !doc.signed ? 'sign' : doc?.signed && !doc.artifactsReady ? 'recover' : d.status === 'preparing' ? 'prepare' : d.status === 'pending_review' || doc?.signed ? 'apply' : null;
   return {
     title: legacy ? 'Antecedente del alta anterior' : title,
-    status: legacy ? 'Sin acción pendiente' : d.applicationIssue ? 'Falta actualizar la declaración' : expiredPermission ? 'Sin vigencia' : declaredCompany && d.status === 'applied' ? 'Representación declarada · habilitada' : statuses[d.status] || d.status,
+    status: legacy ? 'Sin acción pendiente' : d.applicationIssue ? 'Falta actualizar la declaración' : declaredCompany && d.status === 'applied' ? 'Representación declarada · habilitada' : scopeStatus || (expiredPermission ? 'Sin vigencia' : undefined) || statuses[d.status] || d.status,
     explanation: legacy ? 'Esta solicitud de representación pertenece al circuito anterior. No necesitás firmarla para actualizar tus datos personales; hacelo desde Mis datos.'
       : profile && d.status === 'applied' ? 'Estos cambios ya se aplicaron con tu firma. Se conserva el documento como constancia.'
       : profile && d.status === 'pending_review' ? 'Tu firma está guardada. Falta aplicar los datos.'
       : profile ? 'Al firmar declarás que los datos son verídicos y autorizás su aplicación automática, sin revisión administrativa posterior.'
       : declaredCompany ? 'Declarás bajo tu responsabilidad que tenés facultades para representar a la empresa y firmar en su nombre. Al completar tu firma se habilita la representación; adjuntar el poder es opcional.'
       : d.kind === 'representation' ? 'Presentación del circuito anterior de representación empresarial. Podés completar la nueva declaración desde Mis datos; el poder es opcional y no requiere esperar una revisión.'
-      : d.applicationIssue || (d.status === 'revoked' ? 'Este permiso fue revocado. Se conserva como constancia.' : expiredPermission ? 'Podés reutilizar estos datos para firmar un permiso nuevo.' : d.status === 'active' ? 'El tercero puede facturar y cobrar los trabajos incluidos.' : 'Al firmar, autorizás al tercero a facturar y cobrar los trabajos incluidos. El permiso se aplica automáticamente.'),
+      : scopeStatus === 'Reemplazada' ? 'Una firma posterior reemplazó esta autorización. El PDF firmado queda como constancia.'
+      : scopeStatus === 'Sin vigencia' ? 'El PDF firmado se conserva en el historial.'
+      : scopeStatus === 'Vigente para algunos trabajos' ? 'Una firma posterior reemplazó esta autorización en parte de los trabajos.'
+      : d.applicationIssue || (d.status === 'revoked' ? 'Este permiso fue revocado. Se conserva como constancia.'
+        : expiredPermission ? 'Podés reutilizar estos datos para firmar un permiso nuevo.'
+        : d.status === 'active' ? 'El tercero puede facturar y cobrar los trabajos incluidos.'
+        : 'Al firmar, autorizás al tercero a facturar y cobrar los trabajos incluidos. El permiso se aplica automáticamente.'),
     action: d.applicationIssue ? null : action,
     missingDocument: actionable && !d.applicationIssue && !action && !doc,
   };
 }
 
-export function declarationCompletionMessage(kind: string, status: string) {
+export function declarationCompletionMessage(kind: string, status: string, scope?: { effectiveWorkKeys?: string[]; supersededWorkKeys?: string[] }) {
+  if (kind === 'third_party' && status === 'active' && scope?.supersededWorkKeys?.length) {
+    return scope.effectiveWorkKeys?.length ? 'Firma guardada. La declaración quedó vigente para los trabajos que figuran en Documentos.'
+      : 'Firma guardada en el historial. Una autorización firmada después sigue teniendo prioridad.';
+  }
   if (status === 'applied') return kind === 'representation' ? 'Firma comprobada. Tu representación quedó habilitada. Los contratos asignados aparecen en Documentos.' : 'Firma comprobada. Los datos ya están aplicados.';
   if (status === 'pending_review') return kind === 'profile'
     ? 'La firma quedó guardada, pero la aplicación todavía no se completó. Revisá tus datos antes de volver a intentarlo.'

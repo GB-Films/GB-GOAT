@@ -1,7 +1,7 @@
 const { isInternalBudgetEstimate } = require('./internalBudgetEstimate');
 const { projectFinanceAccess } = require('./projectFinanceAccess');
 const { canEditAreaExpense } = require('./projectReadScope');
-const { thirdPartyIsCurrent } = require('./providerThirdPartyDeclaration');
+const { latestThirdPartyByWork, effectiveThirdParty } = require('./providerAuthorizationValidity');
 const { GRAN_BERTA_CUIT, MAX_PDF_BYTES, digits, validCuit, hashFiscalInvoice, readExpenseInvoicePdf } = require('./expenseInvoicePdf');
 
 const INVOICE_REVIEW_VERSION = 2;
@@ -16,13 +16,10 @@ const protectedRow = row => row.paid === true || row.paymentLocked === true || l
 
 function allowedIssuer(row, provider, declarations, workKey, issuer, now) {
   if (validCuit(issuer) && [provider?.cuit, provider?.cuitNormalized].map(digits).includes(issuer)) return 'provider';
-  const approved = provider?.type === 'persona' && declarations.some(declaration => declaration.kind === 'third_party'
-    && declaration.status === 'active' && declaration.providerId === row.providerId && declaration.proof?.complete === true
-    && typeof declaration.proof?.signedPdfSha256 === 'string' && declaration.proof.signedPdfSha256.length > 0
-    && thirdPartyIsCurrent(declaration.content, now)
-    && ['payment', 'invoice'].every(role => list(declaration.effectiveRoles).includes(role))
-    && list(declaration.content?.workKeys).includes(workKey)
-    && digits(declaration.content?.party?.cuit) === issuer && digits(declaration.content?.party?.holderCuit) === issuer);
+  const latest = latestThirdPartyByWork(declarations.filter(declaration => declaration.providerId === row.providerId));
+  const current = provider?.type === 'persona' && effectiveThirdParty(latest, workKey, now);
+  const approved = current && current.proof?.signedPdfSha256
+    && digits(current.content?.party?.cuit) === issuer && digits(current.content?.party?.holderCuit) === issuer;
   return approved ? 'third_party' : null;
 }
 
@@ -128,7 +125,7 @@ function createExpenseInvoiceCheck({ db, inspectFile, downloadFile, timestamp, r
           let declarations = [];
           if (provider?.type === 'persona' && ![provider.cuit, provider.cuitNormalized].map(digits).includes(parsed.issuerCuit)) {
             const snapshots = await transaction.get(db.collection('providerPortalDeclarations').where('providerId', '==', row.providerId).limit(501));
-            if (snapshots.size < 501) declarations = snapshots.docs.map(doc => doc.data());
+            if (snapshots.size < 501) declarations = snapshots.docs.map(doc => ({ ...doc.data(), id: doc.id }));
           }
           issuer = allowedIssuer(row, provider, declarations, workKey, parsed.issuerCuit, clock());
           if (!issuer) {

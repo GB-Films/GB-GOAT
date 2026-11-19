@@ -1,5 +1,6 @@
 const { canAccessGeneralCash, canReadPersonalCashMovement } = require('./generalCashAccess');
-const {authorizedParty}=require('./providerAuthorization');
+const { authorizedParty } = require('./providerAuthorization');
+const { providerDeclarations, declarationRows, latestThirdPartyByWork, effectiveThirdParty } = require('./providerAuthorizationValidity');
 const { isInternalBudgetEstimate } = require('./internalBudgetEstimate');
 const { createHash } = require('node:crypto');
 const { HttpsError } = require('firebase-functions/v2/https');
@@ -353,9 +354,16 @@ function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, buc
       const provider = await tx.get(db.doc(`providers/${record.providerId}`));
       if (!provider.exists) fail('No existe el proveedor.');
       if (record.thirdPartyAuthorizationId && provider.data().type !== 'persona') fail('Sólo personas físicas pueden usar autorizaciones de terceros para operaciones nuevas.');
-      const authority=record.thirdPartyAuthorizationId?(await tx.get(db.doc(`providerPortalDeclarations/${record.thirdPartyAuthorizationId}`))).data():null;
+      const declarations = record.thirdPartyAuthorizationId ? declarationRows(await providerDeclarations(db, record.providerId, tx)) : [];
+      const authority = declarations.find(row => row.id === record.thirdPartyAuthorizationId);
       if (record.documentOnly && authority) Object.assign(record, { issuerName: text(authority.content?.party?.name), issuerCuit: text(authority.content?.party?.cuit) });
-      const authorization=record.thirdPartyAuthorizationId?authorizedParty(record, authority, clock(), { allowDirectInvoice: authorizedPayment }) : null;
+      const today = clock();
+      const authorization = record.thirdPartyAuthorizationId ? authorizedParty(record, authority, today, { allowDirectInvoice: authorizedPayment }) : null;
+      if (authorization) {
+        const latest = latestThirdPartyByWork(declarations);
+        if (record.allocations.some(row => effectiveThirdParty(latest, key(row), today)?.id !== record.thirdPartyAuthorizationId))
+          fail('La autorización elegida ya no está vigente para todos los gastos. Actualizá la ficha y revisá quién factura y cobra.');
+      }
       const previousDocument = documentKeyRef ? await tx.get(documentKeyRef) : null;
       if (previousDocument?.exists) {
         const original = await tx.get(db.doc(`providerFinancialRecords/${previousDocument.data().recordId}`));
@@ -412,6 +420,14 @@ function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, buc
           if (record.kind !== 'payment' || invoice?.kind !== 'invoice' || invoice.providerId !== record.providerId
             || invoice.status !== 'active' || !original || settled + allocation.amountCents > original.amountCents) fail('La aplicación supera el saldo de la factura vinculada.');
           if (authorization && invoice.issuerCuit !== authorization.party.cuit) fail('La factura vinculada no fue emitida por el titular de la cuenta autorizada.');
+          const invoicedAuthorizationId = invoice.thirdPartyAuthorizationId || invoice.thirdPartyAuthorization?.declarationId;
+          if (authorization && invoicedAuthorizationId) {
+            const invoicedParty = invoice.thirdPartyAuthorization?.party
+              || declarations.find(row => row.id === invoicedAuthorizationId)?.content?.party;
+            if (!invoicedParty || invoicedParty.cuit !== authorization.party.cuit
+              || text(invoicedParty.cbu || invoicedParty.alias).toLowerCase() !== text(authorization.party.cbu || authorization.party.alias).toLowerCase())
+              fail('La factura se registró con otra cuenta autorizada. Revisá la factura y su declaración antes de registrar el pago.');
+          }
         }
         return { ...allocation, area: text(expense.area), projectName: text(project.name), projectCode: text(project.projectCode), description: text(expense.description) };
       });

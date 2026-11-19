@@ -1,4 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
+import { authorizationCoversLine, authorizationCoversWork, type WorkAuthorization } from '../lib/providerWorkAuthorizations';
 import { X } from 'lucide-react';
 import { allocateProviderPayment, paymentProjectChoices, type PayableProviderLine, type PaymentExpenseTarget } from '../lib/providerPaymentSelection';
 import { moneyCents } from '../lib/sharedAllocations';
@@ -10,41 +11,46 @@ const money = (value: number) => (value / 100).toLocaleString('es-AR', { minimum
 const today = () => { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`; };
 
 export function ProviderPaymentForm({ authorizations=[], provider, lines, invoices, busy, uncertain, onClose, onCash, onSave, target }: {
-  target?: PaymentExpenseTarget; authorizations?: any[]; provider: any; lines: PayableProviderLine[]; invoices: any[]; busy: boolean; uncertain: boolean;
+  target?: PaymentExpenseTarget; authorizations?: WorkAuthorization[]; provider: any; lines: PayableProviderLine[]; invoices: any[]; busy: boolean; uncertain: boolean;
   onClose: () => void; onCash: () => void; onSave: (payload: Record<string, unknown> | null, file: File | null) => Promise<void>;
 }) {
   const eligibleLines = useMemo(() => target ? lines.filter(line => line.projectId === target.projectId
     && line.collectionName === target.collectionName && line.expenseId === target.expenseId) : lines, [lines, target]);
-  const projects = useMemo(() => paymentProjectChoices(eligibleLines), [eligibleLines]);
+  const activeAuthorizations = authorizations.filter(a => eligibleLines.some(line => line.debt > 0 && authorizationCoversLine(a, line)));
+  const [chosenAuthorization, setAuthorizationId] = useState<string | null>(null);
+  const authorizationId = chosenAuthorization ?? (target && activeAuthorizations.length === 1 ? activeAuthorizations[0].id : '');
+  const authority = activeAuthorizations.find(a => a.id === authorizationId);
+  const scopedLines = useMemo(() => authority ? eligibleLines.filter(line => authorizationCoversLine(authority, line)) : eligibleLines, [authority, eligibleLines]);
+  const projects = useMemo(() => paymentProjectChoices(scopedLines), [scopedLines]);
   const [selectedIds, setSelectedIds] = useState(() => projects.map(project => project.id));
   const [amountOverride, setAmountOverride] = useState<string | null>(null);
   const selectedBalance = projects.filter(project => selectedIds.includes(project.id)).reduce((sum, project) => sum + project.balanceCents, 0);
   const amount = amountOverride ?? String(selectedBalance / 100);
   const [date, setDate] = useState(today);
-  const activeAuthorizations = target ? authorizations.filter(authority =>
-    authority.content.workKeys.includes([target.projectId, target.collectionName, target.expenseId].join('/'))) : authorizations;
-  const [chosenAuthorization, setAuthorizationId] = useState<string | null>(null);
-  const authorizationId = chosenAuthorization ?? (target && activeAuthorizations.length === 1 ? activeAuthorizations[0].id : '');
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState('');
   const [preparing, setPreparing] = useState(false);
   const disabled = busy || uncertain || preparing;
   const chooseProjects = (ids: string[]) => { setSelectedIds(ids); setAmountOverride(null); setError(''); };
+  const chooseAuthority = (id: string) => {
+    const selected = activeAuthorizations.find(a => a.id === id);
+    setAuthorizationId(id);
+    chooseProjects(paymentProjectChoices(selected ? eligibleLines.filter(line => authorizationCoversLine(selected, line)) : eligibleLines).map(project => project.id));
+  };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy || preparing) return;
     if (uncertain) { await onSave(null, null); return; }
     setError(''); setPreparing(true);
     try {
-      const authority = activeAuthorizations.find(candidate => candidate.id === authorizationId);
       if (target && !authority) throw Error('Elegí la autorización vigente de esta fila.');
-      const allocations = allocateProviderPayment(eligibleLines, selectedIds, Number(amount),
+      const allocations = allocateProviderPayment(scopedLines, selectedIds, Number(amount),
         authority ? invoices.filter(invoice => invoice.issuerCuit === authority.content.party.cuit) : invoices);
       if (!file) throw Error('Adjuntá el comprobante de pago.');
       validateProviderFile(file);
       const beneficiaries = allocations.map(row => invoices.find(invoice => invoice.id === row.invoiceId)?.payeeName).filter(Boolean);
       const payeeName = beneficiaries.length === allocations.length && new Set(beneficiaries).size === 1 ? beneficiaries[0] : providerDisplayName(provider);
-      if(authorizationId&&(!authority||allocations.some(a=>!authority.content.workKeys.includes(`${a.projectId}/${a.collectionName}/${a.itemId}`))))throw Error('La autorización no incluye todos los trabajos seleccionados.');
+      if(authorizationId&&(!authority||allocations.some(a=>!authorizationCoversWork(authority, a))))throw Error('La autorización no incluye todos los trabajos seleccionados.');
       if (authority && allocations.length > 1 && allocations.some(a => !a.invoiceId)) throw Error('Para usar una factura adjunta, registrá el pago de esa fila por separado desde Pagos.');
       await onSave({ ...(authority?{thirdPartyAuthorizationId:authority.id}:{}), date, method: 'transfer', currency: 'ARS', exchangeRate: 1, net: Number(amount), total: Number(amount),
         withheld: 0, fee: 0, payeeName:authority?.content.party.name||payeeName,
@@ -66,7 +72,7 @@ export function ProviderPaymentForm({ authorizations=[], provider, lines, invoic
     </div>
     {error && <p role="alert" className="rounded bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
     <fieldset disabled={disabled} className="space-y-4 disabled:opacity-60">
-      {activeAuthorizations.length>0&&<label className="block text-xs">Beneficiario del pago<select className={inputClass} value={authorizationId} onChange={e=>setAuthorizationId(e.target.value)}><option value="">{target ? 'Elegí el beneficiario autorizado' : 'El proveedor / beneficiario habitual'}</option>{activeAuthorizations.map(a=><option key={a.id} value={a.id}>{a.content.party.name} · Autorización firmada</option>)}</select></label>}
+      {activeAuthorizations.length>0&&<label className="block text-xs">Beneficiario del pago<select className={inputClass} value={authorizationId} onChange={e=>chooseAuthority(e.target.value)}><option value="">{target ? 'Elegí el beneficiario autorizado' : 'El proveedor / beneficiario habitual'}</option>{activeAuthorizations.map(a=><option key={a.id} value={a.id}>{a.content.party.name} · Autorización firmada</option>)}</select></label>}
       {authorizationId && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">{activeAuthorizations.filter(a => a.id === authorizationId).map(a => <p key={a.id}><strong>Destino aprobado: {a.content.party.name}</strong><br />CUIT {a.content.party.cuit} · Cuenta {a.content.party.cbu || a.content.party.alias}<br />GOAT verifica la factura de esta fila al guardar.</p>)}</div>}
       {!projects.length ? <p className="rounded bg-emerald-50 p-3 text-sm text-emerald-800">Este proveedor no tiene saldos pendientes.</p> : <>
         {!target && <div className="space-y-2">

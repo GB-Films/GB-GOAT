@@ -24,6 +24,7 @@ const { applySignedCompanyRepresentation } = require('./signedCompanyRepresentat
 const { thirdPartyDeclaration, thirdPartyDetails, thirdPartyIsCurrent, signedThirdParties, thirdPartyChoices } = require('./providerThirdPartyDeclaration');
 const { applySignedProviderProfile } = require('./signedProviderProfile');
 const { createSignedThirdPartyService, needsThirdPartyApplication } = require('./signedThirdPartyDeclaration');
+const { providerDeclarations, declarationRows, latestThirdPartyByWork, effectiveThirdParty, thirdPartyWorkStatus } = require('./providerAuthorizationValidity');
 const { createCashReceiptService } = require('./providerCashReceipts');
 const { administrativeRecordRef, isAdministrativeRecord, assertProviderPortalAllowed } = require('./providerAdministrativeRecords');
 const { fail, text, email, id, list, hash } = M;
@@ -461,14 +462,15 @@ function createProviderPortalHandler({
       ]);
       if (financial.size > 500 || declarations.size > 500)
         fail("El historial requiere paginación.");
-      const declarationRows = await thirdParties.recover(declarations.docs);
+      const recoveredDeclarations = await thirdParties.recover(declarations.docs);
+      const latest = latestThirdPartyByWork(recoveredDeclarations), now = clock();
       if (provider.registration?.status !== 'complete') await rememberSignedRegistration({db,timestamp,actor,providerId,
         declarations:declarations.docs.map(row=>({id:row.id,...row.data()}))});
       // Only this provider's scoped data leave the boundary, never arbitrary financial fields or file tokens.
       const profileConfirmation = confirmationState(provider, membership, actor, declarations.docs.map(s => ({ id: s.id, ...s.data() })));
       const isPerson = provider.type === 'persona';
-      const signatureHistory = isPerson ? signedThirdParties(declarationRows, actor) : [];
-      const entered = isPerson ? declarationRows.filter(d => d.kind === 'third_party' && d.actor?.uid === actor.uid && d.actor?.email === actor.email
+      const signatureHistory = isPerson ? signedThirdParties(recoveredDeclarations, actor) : [];
+      const entered = isPerson ? recoveredDeclarations.filter(d => d.kind === 'third_party' && d.actor?.uid === actor.uid && d.actor?.email === actor.email
         && ['preparing', 'pending_signature', 'pending_review'].includes(d.status))
         .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0)).map(d => d.content?.party) : [];
       const pref = preferences?.data(), intakeData = intake?.data();
@@ -482,7 +484,7 @@ function createProviderPortalHandler({
         thirdPartyDefaults: stored?.party || entered[0] || null,
         thirdPartyIntake: startingData,
         thirdPartyChoices: thirdPartyChoices(signatureHistory, [stored?.party, ...M.list(stored?.savedParties), ...entered, startingData?.party]),
-        works: declarationRows.some((d, i) => d.status === 'active' && needsThirdPartyApplication(declarations.docs[i].data())) ? await works(providerId, actor) : work,
+        works: recoveredDeclarations.some((d, i) => d.status === 'active' && needsThirdPartyApplication(declarations.docs[i].data())) ? await works(providerId, actor) : work,
         financial: financial.docs.map((s) => {
           const r = s.data();
           return {
@@ -502,7 +504,7 @@ function createProviderPortalHandler({
             hasFile: Boolean(r.file),
           };
         }),
-        declarations: declarationRows.map((r) => {
+        declarations: recoveredDeclarations.map((r) => {
           return {
             id: r.id,
             kind: r.kind,
@@ -510,6 +512,7 @@ function createProviderPortalHandler({
             ...(r.kind === 'third_party' && r.status === 'active' ? { thirdPartyCurrent: thirdPartyIsCurrent(r.content, clock()) } : {}),
             content: r.content,
             signedAt: r.proof?.signedAt || "",
+            ...(r.kind === 'third_party' ? thirdPartyWorkStatus(r, latest, now) : {}),
             signing: r.signing,
             decisions: r.decisions || {},
             commonApplied: r.commonApplied || [],
@@ -614,18 +617,30 @@ function createProviderPortalHandler({
         membership.representation ||
         "authorized_representative";
       const contentHash = hash({ kind, providerId, actor, content });
-      if (existing.exists && existing.data().contentHash !== contentHash)
-        fail("El intento anterior tiene otros datos.");
-      if (!existing.exists)
-        await ref.create({
-          kind,
-          providerId,
-          actor,
-          content,
-          contentHash,
-          status: "preparing",
-          createdAt: timestamp(),
+      const draft = { kind, providerId, actor, content, contentHash, status: 'preparing', createdAt: timestamp() };
+      const checkAttempt = existing => {
+        if (existing.exists && existing.data().contentHash !== contentHash) fail('El intento anterior tiene otros datos.');
+        return existing.exists;
+      };
+      if (kind === 'third_party') {
+        const replacement = await db.runTransaction(async tx => {
+          if (checkAttempt(await tx.get(ref))) return null;
+          const latest = latestThirdPartyByWork(declarationRows(await providerDeclarations(db, providerId, tx)));
+          const now = clock();
+          const overlaps = content.workKeys.flatMap(key => {
+            const current = effectiveThirdParty(latest, key, now);
+            return current ? [[key, current.id]] : [];
+          });
+          const confirmation = hash({ declarationId, contentHash, overlaps });
+          if (overlaps.length && input.replacementConfirmation !== confirmation)
+            return { workCount: overlaps.length, confirmation };
+          tx.create(ref, draft);
+          return null;
         });
+        if (replacement) return { replacement };
+      } else if (!checkAttempt(await ref.get())) {
+        await ref.create(draft);
+      }
       const current = (await ref.get()).data();
       let clientPreview = {};
       if (['preparing', 'pending_signature'].includes(current.status)) {
@@ -655,6 +670,10 @@ function createProviderPortalHandler({
       if ((await ref.get()).data()?.providerId !== providerId)
         throw new HttpsError("permission-denied", "Proveedor incorrecto.");
       const result = await syncDeclaration(ref, actor);
+      if (result.kind === 'third_party' && result.status === 'active') {
+        const latest = latestThirdPartyByWork(declarationRows(await providerDeclarations(db, providerId)));
+        return { status: result.status, ...thirdPartyWorkStatus({ ...result, id: ref.id }, latest, clock()) };
+      }
       return { status: result.status, confirmation: !!result.content?.confirmation };
     }
     if (input.action === "revokeThirdParty") {

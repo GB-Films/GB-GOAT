@@ -10,7 +10,7 @@ const { canReadExpenseArea, canReadTab, canReadDocument, deny } = require('./pro
 const { portalPersonalClassification } = require('./providerPersonalClassificationPortal');
 
 const { COMPANY_EVIDENCE, LEGACY_COMPANY_EVIDENCE } = require('./providerEvidence');
-const { thirdPartyIsCurrent } = require('./providerThirdPartyDeclaration');
+const { providerDeclarations, latestThirdPartyByWork, thirdPartyWorkStatus } = require('./providerAuthorizationValidity');
 const { createSignedThirdPartyService } = require('./signedThirdPartyDeclaration');
 const { createProviderAdministrativeRecords, assertProviderPortalAllowed, isAdministrativeRecord } = require('./providerAdministrativeRecords');
 const {
@@ -175,21 +175,14 @@ function createProviderPortalAdminHandler({
     if (input.action === "authorizations") {
       const providerId = id(input.providerId);
       const provider = (await db.doc(`providers/${providerId}`).get()).data();
-      const rows = await db
-        .collection("providerPortalDeclarations")
-        .where("providerId", "==", providerId)
-        .limit(501)
-        .get();
-      if (rows.size > 500) fail("Paginar declaraciones.");
+      const rows = await providerDeclarations(db, providerId);
       const declarations = await thirdParties.recover(rows.docs);
+      const latest = latestThirdPartyByWork(declarations), now = clock();
       return {
-        authorizations: declarations
-          .filter((d) => d.kind === "third_party" && d.proof?.complete)
-          .map((d) => ({
-            ...d,
-            valid:
-              provider?.type === "persona" && d.status === "active" && thirdPartyIsCurrent(d.content, clock()),
-          })),
+        authorizations: declarations.filter(d => d.kind === 'third_party' && d.proof?.complete).map(d => {
+          const scope = thirdPartyWorkStatus(d, latest, now);
+          return { ...d, ...scope, valid: provider?.type === 'persona' && scope.effectiveWorkKeys.length > 0 };
+        }),
       };
     }
     if (input.action === 'evidenceFile') return sign.evidence.read(id(input.providerId), id(input.evidenceId), actor, true);
