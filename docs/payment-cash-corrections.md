@@ -14,19 +14,28 @@ La validación de saldo de la caja asignada considera el importe del pago origin
 cuando éste se corrige en la misma caja. Una corrección concurrente de caja, responsable
 o medio de pago invalida el formulario abierto para evitar sobreescribirla.
 
-Las reglas exigen permisos administrativos, auditoría nueva y coherencia entre el
-pago y el movimiento posterior. El cambio de origen no puede guardarse si falta su
-alta, actualización o eliminación de movimiento. Los colaboradores conservan sus
-permisos para anexar pagos y pueden corregir los propios por servidor, manteniendo el origen de caja. La callable valida autor original, permisos actuales, versión, saldo y auditoría; no habilita la edición de pagos ajenos ni la escritura directa del historial por el SDK.
+Las reglas del flujo administrativo exigen auditoría nueva y coherencia entre el
+pago y el movimiento posterior. El cambio de origen requiere el alta, la actualización
+o la eliminación del movimiento correspondiente.
+
+Un colaborador con permiso de edición sobre el gasto de Áreas puede marcar «Usar mi
+caja del proyecto» cuando edita un pago propio registrado sin caja. La opción se
+muestra si tiene caja asignada. El servidor verifica autoría, permisos, versión y
+saldo disponible. Registra un único egreso con auditoría y conserva el ID del pago
+y el comprobante. Los pagos de terceros, los pagos compartidos y los pagos con caja
+ya vinculada quedan fuera de este cambio de origen.
 
 ## Verificación y publicación
 
 - `npm test`, `npm run lint` y `npm run build`.
 - `npm run test:rules`: transiciones sin caja → asignada → general → sin caja →
   asignada, en Presu Ppal y Áreas; rechazos de correcciones incompletas y de colaboradores.
-- Verificación del formulario en navegador con datos ficticios, sin guardar datos.
+- `npm run test:provider-finance` cubre la asignación desde Áreas con datos ficticios,
+  incluidos los rechazos, los reintentos y el uso concurrente del saldo.
 
 Para activar este flujo se deben publicar las reglas de Firestore y la interfaz.
 Publicar primero las reglas mantiene compatible la interfaz anterior; publicar
 sólo la interfaz haría que las reglas anteriores rechazaran los cambios de caja.
-No requiere migración de datos ni cambios en Storage.
+Para la asignación por colaboradores, publicar primero `manageProviderFinance` y
+después la interfaz. Esta asignación usa las reglas actuales y no requiere migración
+de datos ni cambios en Storage.

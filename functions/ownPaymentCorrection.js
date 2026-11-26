@@ -15,6 +15,10 @@ function createOwnPaymentCorrection({ db, timestamp, verifyPaymentReceipt }) {
   return async (actor, input) => {
     const projectId = id(input.projectId), itemId = id(input.itemId), paymentId = id(input.paymentId), attemptId = id(input.attemptId);
     if (input.collectionName !== 'areaExpenses') fail('La corrección requiere permisos sobre el área del gasto.');
+    const assignPersonalCash = input.action === 'assignOwnPaymentCash';
+    if (assignPersonalCash && Object.keys(input).some(key => ![
+      'action', 'projectId', 'collectionName', 'itemId', 'paymentId', 'attemptId', 'expected', 'expectedVersion', 'amount', 'date', 'detail', 'receipt',
+    ].includes(key))) throw new HttpsError('invalid-argument', 'La corrección sólo admite tu caja asignada en este proyecto.');
     const expectedVersion = typeof input.expectedVersion === 'string' ? input.expectedVersion : '';
     if (expectedVersion && !/^[a-f0-9]{64}$/.test(expectedVersion)) fail('Versión de pago inválida.');
     if (!expectedVersion && (!input.expected || typeof input.expected !== 'object' || Array.isArray(input.expected))) fail('Falta la versión del pago que abriste.');
@@ -29,7 +33,10 @@ function createOwnPaymentCorrection({ db, timestamp, verifyPaymentReceipt }) {
     if (typeof input.detail !== 'string' || input.detail.length > 2000) fail('Detalle inválido.');
     const root = db.doc(`projects/${projectId}`), expenseRef = root.collection('areaExpenses').doc(itemId);
     const auditRef = root.collection('activityLog').doc(`own-payment-${attemptId}`);
+    const ledgerRef = root.collection('cashMovements');
+    const assignedMovementRef = assignPersonalCash ? ledgerRef.doc(`payment-${paymentId.length <= 152 ? paymentId : hash(paymentId)}`) : null;
     const fingerprint = hash({ actor, projectId, itemId, paymentId, expected: expectedVersion || input.expected, amount: input.amount, date: input.date, detail: input.detail,
+      ...(assignPersonalCash ? { assignPersonalCash } : {}),
       receipt: input.receipt ? { path: input.receipt.path, url: input.receipt.url } : null });
     return db.runTransaction(async tx => {
       const access = await projectFinanceAccess({ db, transaction: tx, actor, projectId });
@@ -45,7 +52,14 @@ function createOwnPaymentCorrection({ db, timestamp, verifyPaymentReceipt }) {
       const clientHistory = payments => clientValue(access.admin ? payments : scopedFiles(projectId, 'areaExpenses', { id: itemId, paymentHistory: payments }).paymentHistory);
       if (priorAudit.exists) {
         if (priorAudit.data().fingerprint !== fingerprint) fail('El intento ya corresponde a otra corrección.');
-        return { paymentHistory: clientHistory(history), paid: expense.paid, repeated: true };
+        const result = { paymentHistory: clientHistory(history), paid: expense.paid, repeated: true };
+        if (assignedMovementRef && payment.cashMovementId === assignedMovementRef.id) {
+          const cash = (await tx.get(assignedMovementRef)).data();
+          if (cash?.type === 'pago' && cash.cashAccount === 'personal' && cash.fromUserEmail === actor.email
+            && cash.collectionName === 'areaExpenses' && cash.itemId === itemId && cash.paymentId === paymentId)
+            result.cashMovement = clientValue({ ...cash, id: assignedMovementRef.id });
+        }
+        return result;
       }
       if (hash(paymentCorrectionSnapshot(payment)) !== (expectedVersion || hash(input.expected))) fail('El pago cambió. Volvé a abrirlo antes de corregirlo.');
       if (history.some(row => typeof row.amount !== 'number' || !Number.isFinite(row.amount) || row.amount <= 0)) fail('Revisá el historial antes de corregirlo.');
@@ -53,7 +67,11 @@ function createOwnPaymentCorrection({ db, timestamp, verifyPaymentReceipt }) {
       if (!Number.isFinite(Number(expense.total)) || totalPaid > cents(expense.total)) fail('El pago supera el saldo disponible del gasto.');
       const reimbursed = list(payment.reimbursements).reduce((sum, row) => sum + cents(row.amount), 0);
       if (cents(input.amount) < Math.max(reimbursed, cents(payment.reimbursedAmount || 0))) fail('El pago no puede quedar por debajo de sus reintegros.');
-      const movementRef = payment.cashMovementId ? root.collection('cashMovements').doc(id(payment.cashMovementId)) : null;
+      if (assignPersonalCash && (payment.cashMovementId || payment.cashAccount || payment.method && payment.method !== 'otro'
+        || payment.paidByEmail && email(payment.paidByEmail) !== actor.email || payment.thirdPartyPayerId || payment.thirdPartyPayerName
+        || list(payment.reimbursements).length || Number(payment.reimbursedAmount) > 0))
+        fail('Sólo podés asignar tu caja a un pago propio registrado sin caja ni terceros.');
+      const movementRef = payment.cashMovementId ? ledgerRef.doc(id(payment.cashMovementId)) : null;
       if (Boolean(movementRef) !== (payment.method === 'caja_efectivo')) fail('El vínculo con la caja cambió.');
       const movement = movementRef ? (await tx.get(movementRef)).data() : null;
       if (movementRef && (!movement || movement.type !== 'pago' || movement.sharedRecordId || movement.subdelivery
@@ -61,11 +79,17 @@ function createOwnPaymentCorrection({ db, timestamp, verifyPaymentReceipt }) {
         || movement.cashAccount !== payment.cashAccount || movement.fromUserEmail !== payment.paidByEmail
         || cents(movement.amount) !== cents(payment.amount))) fail('El vínculo con la caja cambió.');
       if (movement?.cashAccount === 'general' && !canAccessGeneralCash(actor.email)) throw new HttpsError('permission-denied', 'Caja General sólo está habilitada para sus responsables.');
-      if (movement && movement.cashAccount !== 'general') {
-        if (movement.fromUserEmail !== actor.email) throw new HttpsError('permission-denied', 'No podés modificar la caja de otra persona.');
-        const ledger = await tx.get(root.collection('cashMovements').limit(2001));
+      const editsPersonalCash = movement && movement.cashAccount !== 'general';
+      if (assignPersonalCash || editsPersonalCash) {
+        if (editsPersonalCash && movement.fromUserEmail !== actor.email) throw new HttpsError('permission-denied', 'No podés modificar la caja de otra persona.');
+        const ledger = await tx.get(ledgerRef.limit(2001));
         if (ledger.size > 2000) fail('La caja requiere revisión por su volumen de movimientos.');
-        if (cents(input.amount) > cents(payment.amount) + availablePersonalCents(ledger.docs.map(row => row.data()), actor.email)) fail('El monto supera el saldo disponible de tu caja.');
+        const movements = ledger.docs.map(row => ({ ...row.data(), id: row.id }));
+        if (assignedMovementRef && movements.some(row => row.id === assignedMovementRef.id || row.type === 'pago'
+          && row.collectionName === 'areaExpenses' && row.itemId === itemId && row.paymentId === paymentId))
+          fail('Ya hay un movimiento de caja para este pago. Pedile a Administración que revise el vínculo.');
+        const previousDebit = editsPersonalCash ? cents(payment.amount) : 0;
+        if (cents(input.amount) > previousDebit + availablePersonalCents(movements, actor.email)) fail('El monto supera el saldo disponible de tu caja.');
       }
       let receipt = payment.receipt || null;
       if (input.receipt && input.receipt.path !== receipt?.path) {
@@ -74,16 +98,28 @@ function createOwnPaymentCorrection({ db, timestamp, verifyPaymentReceipt }) {
       }
       const nextPayment = { ...payment, amount: cents(input.amount) / 100, date: input.date, detail: input.detail,
         type: totalPaid >= cents(expense.total) ? 'total' : 'partial', receipt };
+      let cashMovement;
+      if (assignedMovementRef) {
+        const name = String(access.user?.displayName || actor.email).slice(0, 200), now = new Date();
+        Object.assign(nextPayment, { method: 'caja_efectivo', cashAccount: 'personal', cashMovementId: assignedMovementRef.id,
+          cashBoxLabel: `Caja asignada a ${name}`, paidByEmail: actor.email, paidByName: name });
+        cashMovement = { type: 'pago', cashAccount: 'personal', amount: nextPayment.amount, date: nextPayment.date,
+          fromUserEmail: actor.email, fromUserName: name, collectionName: 'areaExpenses', itemId, paymentId,
+          area: expense.area || '', subcategory: expense.subcategory || '', description: expense.description || '', notes: input.detail,
+          createdBy: actor.uid, createdByEmail: actor.email, createdByName: name, createdAt: now, updatedAt: now };
+        tx.create(assignedMovementRef, cashMovement);
+      }
       const nextHistory = history.map((row, position) => position === index ? nextPayment : row);
       // Use the existing server-owned cash revision to serialize concurrent
       // corrections across different expenses and subdeliveries in this project.
-      if (movement && movement.cashAccount !== 'general') tx.update(root, { cashSubdeliveryRevision: Number(access.project.cashSubdeliveryRevision || 0) + 1 });
+      if (assignPersonalCash || editsPersonalCash) tx.update(root, { cashSubdeliveryRevision: Number(access.project.cashSubdeliveryRevision || 0) + 1 });
       tx.update(expenseRef, { paymentHistory: nextHistory, paid: totalPaid >= cents(expense.total), paymentLocked: true, lastFinancialAuditId: auditRef.id, updatedAt: timestamp() });
       if (movementRef) tx.update(movementRef, { amount: nextPayment.amount, date: input.date, notes: input.detail, updatedAt: timestamp() });
       tx.create(auditRef, { action: 'payment_corrected', collectionName: 'areaExpenses', itemId, paymentId, paymentIndex: index,
-        cashMovementId: payment.cashMovementId || '', oldAmount: payment.amount, amount: nextPayment.amount, before: payment, after: nextPayment,
+        cashMovementId: nextPayment.cashMovementId || '', oldAmount: payment.amount, amount: nextPayment.amount, before: payment, after: nextPayment,
         fingerprint, deletedBy: actor.uid, deletedByEmail: actor.email, deletedByName: String(access.user?.displayName || actor.email), deletedByRole: collaborator?.role || access.user.role, createdAt: timestamp() });
-      return { paymentHistory: clientHistory(nextHistory), paid: totalPaid >= cents(expense.total), repeated: false };
+      return { paymentHistory: clientHistory(nextHistory), paid: totalPaid >= cents(expense.total), repeated: false,
+        ...(cashMovement ? { cashMovement: clientValue({ ...cashMovement, id: assignedMovementRef.id }) } : {}) };
     });
   };
 }

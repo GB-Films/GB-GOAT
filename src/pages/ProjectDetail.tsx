@@ -8372,7 +8372,9 @@ export default function ProjectDetail() {
           onClose={() => setPaymentModalOpen(false)}
           onPaymentStateChange={updatePaymentState}
           onDeletePayment={deletePaymentFromSelectedItem}
-          onCashMovementCreated={(movement) => setCashMovements((current) => [movement as CashMovement, ...current])}
+          onCashMovementCreated={(movement: CashMovement) => setCashMovements((current) => current.some(row => row.id === movement.id)
+            ? current.map(row => row.id === movement.id ? { ...row, ...movement } : row)
+            : [movement, ...current])}
           onCashMovementUpdated={(movementId, updates) => setCashMovements((current) => current.map((movement) => (
             movement.id === movementId ? { ...movement, ...updates } : movement
           )))}
