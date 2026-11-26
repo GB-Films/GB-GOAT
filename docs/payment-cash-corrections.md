@@ -39,3 +39,19 @@ sólo la interfaz haría que las reglas anteriores rechazaran los cambios de caj
 Para la asignación por colaboradores, publicar primero `manageProviderFinance` y
 después la interfaz. Esta asignación usa las reglas actuales y no requiere migración
 de datos ni cambios en Storage.
+
+## Anulación de un pago propio
+
+Desde el historial de pagos de una fila de Áreas, un colaborador con permiso de
+edición puede anular el pago que cargó sin caja o con su caja personal del proyecto.
+La confirmación muestra el importe, la fecha y la ubicación del gasto. El servidor
+valida autoría, versión vigente y vínculo exacto con la caja. Los recibos vigentes
+o firmados, los reintegros y los pagos compartidos o de terceros requieren revisión.
+
+La anulación retira el pago y su egreso del saldo activo en una transacción. El
+comprobante y los datos anteriores quedan en la auditoría. Si la fila queda sin
+pagos ni movimientos vinculados, Administración puede retirarla con la baja
+auditada existente. `npm run test:provider-finance` cubre este recorrido.
+
+Publicar primero `manageProviderFinance` y después la interfaz para habilitar
+«Anular mi pago».

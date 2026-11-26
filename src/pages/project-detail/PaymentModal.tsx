@@ -141,6 +141,7 @@ export function PaymentModal({
   const [selectedReceipt, setSelectedReceipt] = useState<File | null>(null);
   const [receiptPreviewUrl, setReceiptPreviewUrl] = useState('');
   const ownCorrectionAttempt = useRef<{ key: string; id: string } | null>(null);
+  const ownCancellationAttempt = useRef<{ key: string; id: string } | null>(null);
   const openedPayment = useRef<Payment | null>(null);
   const ownCorrectionUpload = useRef<{ file: File; paymentId: string; receipt: Payment['receipt'] } | null>(null);
   const scopedRegistration = useRef<{ key: string; id: string; date: Date; file: File | null; uploaded: boolean } | null>(null);
@@ -151,6 +152,8 @@ export function PaymentModal({
   const [editReceipt, setEditReceipt] = useState<File | null>(null);
   const [savingOwnPayment, setSavingOwnPayment] = useState(false);
   const [ownPaymentError, setOwnPaymentError] = useState('');
+  const [cancellingOwnPayment, setCancellingOwnPayment] = useState('');
+  const [ownCancellationError, setOwnCancellationError] = useState<{ paymentId: string; message: string } | null>(null);
   const [amountInput, setAmountInput] = useState('');
   const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
   const [paymentError, setPaymentError] = useState('');
@@ -169,6 +172,7 @@ export function PaymentModal({
     setEditPaymentDateInput(toDateInputValue());
     setEditReceipt(null);
     setOwnPaymentError('');
+    setOwnCancellationError(null);
     setAmountInput('');
     setIsSubmittingPayment(false);
     setPaymentError('');
@@ -230,6 +234,33 @@ export function PaymentModal({
   const totalPaid = totalPaidCents / 100;
   const balance = (toMoneyCents(item.total) - totalPaidCents) / 100;
   const collectionName: PaymentCollection = item.__paymentCollection || paymentType;
+
+  const cancelOwnPayment = async (payment: Payment, index: number) => {
+    if (!projectId || collectionName !== 'areaExpenses' || !payment.correctionVersion || !canCorrectOwnPayments
+      || !canEditPaymentRecord?.(payment, index) || isSubmittingPayment || cancellingOwnPayment || editingPaymentIndex !== null) return;
+    const location = [item.area, item.subcategory].filter(Boolean).join(' / ');
+    const amount = payment.amount.toLocaleString('es-AR', { style: 'currency', currency: 'ARS' });
+    const cashNotice = payment.cashMovementId ? '\nEl importe volverá al saldo de tu caja del proyecto.' : '';
+    if (!window.confirm(`¿Anular tu pago de ${amount} del ${formatDate(payment.date)}?\n${location}\n${item.description || item.providerName || ''}${cashNotice}`)) return;
+
+    const input = { action: 'cancelOwnPayment', projectId, collectionName, itemId: item.id, paymentId: payment.id,
+      expectedVersion: payment.correctionVersion };
+    const key = JSON.stringify(input);
+    if (ownCancellationAttempt.current?.key !== key) ownCancellationAttempt.current = { key, id: crypto.randomUUID() };
+    setCancellingOwnPayment(payment.id);
+    setOwnCancellationError(null);
+    try {
+      const result = await providerFinanceRequest({ ...input, attemptId: ownCancellationAttempt.current.id }) as {
+        paymentHistory: Payment[]; paid: boolean; cashMovementId: string;
+      };
+      if (result.cashMovementId) onCashMovementDeleted?.(result.cashMovementId);
+      onPaymentStateChange(item.id, collectionName, result.paymentHistory, result.paid);
+    } catch (error: any) {
+      setOwnCancellationError({ paymentId: payment.id, message: error?.message || 'No pudimos confirmar la anulación. Volvé a intentar.' });
+    } finally {
+      setCancellingOwnPayment('');
+    }
+  };
 
   const updateExistingPayment = async (event: FormEvent<HTMLFormElement>, paymentIndex: number) => {
     event.preventDefault();
@@ -1073,7 +1104,7 @@ export function PaymentModal({
                   {paymentError}
                 </div>
               )}
-              <button type="submit" disabled={balance <= 0.01 || isSubmittingPayment} className="w-full py-3 bg-emerald-600 text-white rounded-xl text-[10px] font-bold tracking-widest uppercase hover:bg-emerald-700 transition-colors flex items-center justify-center gap-2 disabled:bg-slate-300 disabled:cursor-not-allowed">
+              <button type="submit" disabled={balance <= 0.01 || isSubmittingPayment || Boolean(cancellingOwnPayment)} className="w-full py-3 bg-emerald-600 text-white rounded-xl text-[10px] font-bold tracking-widest uppercase hover:bg-emerald-700 transition-colors flex items-center justify-center gap-2 disabled:bg-slate-300 disabled:cursor-not-allowed">
                  {isSubmittingPayment ? <Loader2 className="w-4 h-4 animate-spin" /> : <DollarSign className="w-4 h-4" />}
                  {isSubmittingPayment ? 'Registrando pago...' : 'Registrar Pago'}
               </button>
@@ -1095,6 +1126,10 @@ export function PaymentModal({
                     && (!payment.method || payment.method === 'otro') && !payment.cashAccount && !payment.cashMovementId
                     && !payment.thirdPartyPayerId && !payment.thirdPartyPayerName && !payment.reimbursements?.length && !(Number(payment.reimbursedAmount) > 0)
                     && (!payment.paidByEmail || payment.paidByEmail.trim().toLowerCase() === currentUserEmail);
+                  const editable = canEditPaymentRecord?.(payment, idx);
+                  const canCancelOwn = editable && !canEditExistingPayments && canCorrectOwnPayments && payment.correctionVersion
+                    && !isExternal && !payment.thirdPartyPayerId && !payment.thirdPartyPayerName
+                    && !payment.reimbursements?.length && !Number(payment.reimbursedAmount) && payment.cashAccount !== 'general';
                   const reimbursementBalance = getReimbursementBalanceCents(payment) / 100;
                   const editableMaxAmount = Math.max(0, (toMoneyCents(item.total) - (totalPaidCents - toMoneyCents(payment.amount))) / 100);
                   return (
@@ -1214,10 +1249,10 @@ export function PaymentModal({
                             <Calendar className="w-2.5 h-2.5" />
                             {formatDate(payment.date)}
                           </div>
-                          {(canEditExistingPayments || canCorrectOwnPayments) && canEditPaymentRecord?.(payment, idx) && (
+                          {(canEditExistingPayments || canCorrectOwnPayments) && editable && (
                             <button
                               type="button"
-                              disabled={savingOwnPayment}
+                              disabled={savingOwnPayment || Boolean(cancellingOwnPayment)}
                               onClick={() => {
                                 openedPayment.current = payment;
                                 setEditingPaymentIndex(idx);
@@ -1230,31 +1265,35 @@ export function PaymentModal({
                               Editar
                             </button>
                           )}
-                          {canEditExistingPayments && canEditPaymentRecord?.(payment, idx) && (!isExternal || !payment.reimbursements?.length) && (
+                          {(canCancelOwn || canEditExistingPayments && editable && (!isExternal || !payment.reimbursements?.length)) && (
                             <button
                               type="button"
-                              disabled={isDeletingPayment === idx}
+                              disabled={isDeletingPayment === idx || Boolean(cancellingOwnPayment) || Boolean(canCancelOwn && (isSubmittingPayment || editingPaymentIndex !== null))}
                               onClick={async (e) => {
                                 e.preventDefault();
                                 e.stopPropagation();
-                                await onDeletePayment(idx);
+                                if (canCancelOwn) await cancelOwnPayment(payment, idx);
+                                else await onDeletePayment(idx);
                               }}
                               className={cn(
                                 "mt-2 text-[10px] font-bold uppercase px-3 py-1.5 rounded-lg transition-all flex items-center justify-center border shadow-sm active:scale-95 w-full",
-                                isDeletingPayment === idx
+                                isDeletingPayment === idx || cancellingOwnPayment === payment.id
                                   ? "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed"
                                   : "bg-white text-rose-600 border-rose-200 hover:bg-rose-600 hover:text-white"
                               )}
                             >
-                              {isDeletingPayment === idx ? (
-                                "Borrando..."
+                              {isDeletingPayment === idx || cancellingOwnPayment === payment.id ? (
+                                'Anulando…'
                               ) : (
-                                <><Trash2 className="w-3 h-3 mr-1" /> Eliminar Pago</>
+                                <><Trash2 className="w-3 h-3 mr-1" /> {canCancelOwn ? 'Anular mi pago' : 'Eliminar pago'}</>
                               )}
                             </button>
                           )}
                         </div>
                       </div>
+                    )}
+                    {ownCancellationError?.paymentId === payment.id && (
+                      <p role="alert" className="mt-2 text-xs text-rose-700">{ownCancellationError.message}</p>
                     )}
                     {isExternal && editingPaymentIndex !== idx && (
                       <div className="mt-3 space-y-2 border-t border-slate-200 pt-3">

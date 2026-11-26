@@ -190,6 +190,10 @@ function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, buc
       if (request.auth.token.email_verified !== true) throw new HttpsError('permission-denied', 'Verificá tu correo.');
       return createOwnPaymentCorrection({ db, timestamp, verifyPaymentReceipt })(actor, input);
     }
+    if (input.action === 'cancelOwnPayment') {
+      if (request.auth.token.email_verified !== true) throw new HttpsError('permission-denied', 'Verificá tu correo.');
+      return require('./ownPaymentCancellation').createOwnPaymentCancellation({ db, timestamp })(actor, input);
+    }
     if (input.action === 'projectDocuments') {
       if (request.auth.token.email_verified !== true) throw new HttpsError('permission-denied', 'Verificá tu correo.');
       const projectId = id(input.projectId);

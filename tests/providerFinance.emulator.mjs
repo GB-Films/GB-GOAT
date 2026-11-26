@@ -225,6 +225,10 @@ try {
   const { testOwnPaymentCorrections } = await import('./ownPaymentCorrection.flow.mjs');
   const { paymentCorrectionSnapshot } = require('../functions/paymentCorrectionSnapshot');
   await testOwnPaymentCorrections({ db, call, snapshot: paymentCorrectionSnapshot });
+  const { testOwnPaymentCancellation } = await import('./ownPaymentCancellation.flow.mjs');
+  const { hash } = require('../functions/providerPortalModel');
+  const { availablePersonalCents } = require('../functions/cashSubdelivery');
+  await testOwnPaymentCancellation({ db, call, adminRequest: request, snapshot: paymentCorrectionSnapshot, hash, availablePersonalCents });
   const { testExpenseInvoiceControls } = await import('./expenseInvoiceControls.flow.mjs');
   await testExpenseInvoiceControls({ db, env, call });
   const { testDeleteUnpaidAreaExpense } = await import('./deleteUnpaidAreaExpense.flow.mjs');
