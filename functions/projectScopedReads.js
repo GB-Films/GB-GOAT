@@ -5,6 +5,7 @@ const { projectFinanceAccess, linkedAllocation } = require('./projectFinanceAcce
 const { activeRecordAllocations } = require('./providerFinanceAllocations');
 const { canAccessGeneralCash, canReadPersonalCashMovement } = require('./generalCashAccess');
 const { hasTeamWorkAccess } = require('./teamWorkAccess');
+const { REVIEW_AREA, defaultInvoiceReviewAreas } = require('./aiInvoiceIntake');
 const { deny, projectTabs, canReadTab, fullArea, canReadArea, canReadExpenseArea, canReadExpense, canReadDocumentArea, canReadDocument,
   assignedAreaNames, hasAreaEditGrant } = require('./projectReadScope');
 
@@ -94,7 +95,7 @@ const attachmentFields = ['id', 'contentType'];
 const expenseFields = ['id', 'projectId', 'area', 'subcategory', 'order', 'areaStructureRevision', 'unit', 'quantity', 'unitPrice', 'total',
   'paid', 'paymentDate', 'paymentLocked', 'paymentAuthorIds', 'createdBy', 'createdByEmail', 'createdAt', 'updatedAt', 'providerId',
   'providerName', 'providerInviteLink', 'description', 'operationalNote', 'invoiceStatus', 'sourceBudgetItemId',
-  'sharedPaymentIds', 'economicNature', 'thirdPartyPayoutRequired'];
+  'sharedPaymentIds', 'economicNature', 'thirdPartyPayoutRequired', 'invoiceIntakeSource'];
 const paymentFields = ['id', 'amount', 'date', 'method', 'type', 'detail', 'cashAccount', 'cashBoxLabel', 'cashMovementId',
   'createdBy', 'createdByEmail', 'createdByName', 'createdByRole', 'paidByEmail', 'paidByName', 'thirdPartyPayerId',
   'thirdPartyPayerName', 'reimbursedAmount'];
@@ -348,7 +349,10 @@ function createProjectScopedReads({ db, readFile, bucketName, readMetadata, time
       return db.runTransaction(async tx => {
         const live = await projectFinanceAccess({ db, transaction: tx, actor, projectId });
         authorize(live);
-        const uid = id(input.uid), role = input.role, categories = [...new Set(list(input.categories))];
+        const uid = id(input.uid), role = input.role;
+        const selected = [...new Set(list(input.categories))];
+        const categories = live.admin || list(live.collaborator?.allowedCategories).includes(REVIEW_AREA)
+          ? defaultInvoiceReviewAreas(live.project, role, selected) : selected;
         if (!['jefe_area', 'jefe_produccion'].includes(role) || !categories.length || categories.length > 80
           || categories.some(area => typeof area !== 'string' || !list(live.collaborator?.allowedCategories).includes(area) && !live.admin)) deny();
         const [user, existing] = await Promise.all([find(tx), tx.get(candidateRef)]);

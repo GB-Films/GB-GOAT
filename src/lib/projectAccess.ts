@@ -1,4 +1,5 @@
 export type ProjectRole = 'admin' | 'jefe_produccion' | 'jefe_area';
+export const AI_INVOICE_REVIEW_AREA = 'Facturas IA por revisar';
 
 export const PROJECT_TAB_IDS = [
   'resumen',
@@ -51,8 +52,11 @@ export const getDefaultCollaboratorPermissions = (
   role: ProjectRole,
   categories: string[],
   selectedCategories?: string[],
+  aiInvoiceReviewEnabled = false,
 ) => {
-  const chosenCategories = selectedCategories?.length ? selectedCategories : categories.slice(0, 1);
+  const availableByDefault = role === 'jefe_area' && aiInvoiceReviewEnabled
+    ? categories.filter(area => area !== AI_INVOICE_REVIEW_AREA) : categories;
+  const chosenCategories = selectedCategories?.length ? selectedCategories : availableByDefault.slice(0, 1);
 
   if (role === 'admin') {
     return {
@@ -68,7 +72,8 @@ export const getDefaultCollaboratorPermissions = (
     allowedTabs: role === 'jefe_produccion'
       ? [...DEFAULT_PRODUCTION_LEAD_TABS]
       : [...DEFAULT_AREA_LEAD_TABS],
-    allowedCategories: chosenCategories,
+    allowedCategories: aiInvoiceReviewEnabled && role === 'jefe_produccion' && categories.includes(AI_INVOICE_REVIEW_AREA)
+      ? [...new Set([...chosenCategories, AI_INVOICE_REVIEW_AREA])] : chosenCategories,
     excludedSubcategories: [],
     canEditBudgetAreas: true,
     canViewBudgetTotals: false,
