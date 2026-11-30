@@ -1,3 +1,5 @@
+import { validateThirdPartyCbu } from "../../functions/thirdPartyCbu.mjs";
+
 export const emptyThirdParty = { name: "", relationship: "", activity: "", cuit: "", holder: "", cbu: "", alias: "" };
 export type ThirdPartyDraft = typeof emptyThirdParty;
 export type ThirdPartyCapture = { draft: ThirdPartyDraft; open: boolean; enabled: boolean };
@@ -28,11 +30,11 @@ export function providerFiscalErrors(values: { type: string; cuit: string; bankA
 }
 export function thirdPartyDraftErrors(draft: ThirdPartyDraft): Partial<Record<keyof ThirdPartyDraft, string>> {
   const errors: Partial<Record<keyof ThirdPartyDraft, string>> = {};
-  const limits = { name: 160, relationship: 300, activity: 500, cuit: 30, holder: 160, cbu: 22, alias: 100 };
+  const limits = { name: 160, relationship: 300, activity: 500, cuit: 30, holder: 160, alias: 100 };
   for (const key of ["name", "relationship", "activity", "cuit", "holder"] as const) if (!draft[key].trim()) errors[key] = "Completá este dato.";
   for (const key of Object.keys(limits) as (keyof ThirdPartyDraft)[]) if (draft[key].length > limits[key]) errors[key] = `Usá hasta ${limits[key]} caracteres.`;
   if (draft.cuit && !/^\d{11}$/.test(draft.cuit.replace(/\D/g, ""))) errors.cuit = "El CUIT debe tener 11 números.";
-  if (!draft.cbu.trim() && !draft.alias.trim()) errors.cbu = "Ingresá un CBU/CVU o alias del tercero.";
-  if (draft.cbu && !/^\d{22}$/.test(draft.cbu)) errors.cbu = "El CBU/CVU debe tener 22 números.";
+  const bank = validateThirdPartyCbu(draft.cbu);
+  if (bank.error) errors.cbu = bank.error;
   return errors;
 }

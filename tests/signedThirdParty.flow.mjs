@@ -6,7 +6,9 @@ const { createSignedThirdPartyService } = require('../functions/signedThirdParty
 
 export async function testSignedThirdParty({ db, deps, own, adminCall, signActual, third, admin }) {
   const original = (await db.doc(`providerPortalDeclarations/${third.id}`).get()).data();
-  const content = { ...original.content, termsVersion: 'third-party-v4' };
+  const aliasOnly = { ...original.content, party: { ...original.content.party, cbu: '', alias: 'cuenta.historica' },
+    terms: original.content.terms.replace(original.content.party.cbu, 'cuenta.historica') };
+  const content = { ...aliasOnly, termsVersion: 'third-party-v4' };
   const legacy = { ...original, content, status: 'pending_signature', id: 'legacy-third-party-test' };
   delete legacy.activation; delete legacy.effectiveRoles; delete legacy.proof; delete legacy.signedAt;
   legacy.contentHash = hash({ kind: legacy.kind, providerId: legacy.providerId, actor: legacy.actor, content });
@@ -92,11 +94,21 @@ export async function testSignedThirdParty({ db, deps, own, adminCall, signActua
   const temporaryDeclarations = [];
   try {
     await Promise.all(newWorks.map(ref => ref.create(work)));
-    await own({ action: 'saveThirdPartyDetails', providerId: original.providerId, ...original.content.party, name: 'Tercero guardado anterior', cuit: '20123456786', holderCuit: '', cbu: '', alias: 'cuenta.previa' });
-    await own({ action: 'saveThirdPartyDetails', providerId: original.providerId, ...original.content.party, cbu: '', alias: 'cuenta.guardada' });
-    const pending = await own({ action: 'prepareThirdParty', providerId: original.providerId, attemptId: 'new-unfinished-third-party-draft',
+    await own({ action: 'saveThirdPartyDetails', providerId: original.providerId, ...original.content.party, name: 'Tercero guardado anterior', cuit: '20123456786', holderCuit: '', cbu: '0000003101234567891235', alias: 'cuenta.previa' });
+    await own({ action: 'saveThirdPartyDetails', providerId: original.providerId, ...original.content.party, alias: 'cuenta.guardada' });
+    const pendingAttempt = 'legacy-unfinished-third-party-draft';
+    const pendingId = hash({ uid: original.actor.uid, attempt: pendingAttempt });
+    const pendingContent = { ...aliasOnly, party: { ...aliasOnly.party, alias: 'cuenta.sin.firma' },
+      terms: aliasOnly.terms.replace(aliasOnly.party.alias, 'cuenta.sin.firma') };
+    const pendingDocument = { kind: original.kind, providerId: original.providerId, actor: original.actor, content: pendingContent,
+      contentHash: hash({ kind: original.kind, providerId: original.providerId, actor: original.actor, content: pendingContent }),
+      status: 'preparing', createdAt: admin.firestore.FieldValue.serverTimestamp() };
+    await db.doc(`providerPortalDeclarations/${pendingId}`).create(pendingDocument);
+    temporaryDeclarations.push(pendingId);
+    const pending = await own({ action: 'prepareThirdParty', providerId: original.providerId, attemptId: pendingAttempt,
       ...original.content.party, cbu: '', alias: 'cuenta.sin.firma', roles: ['invoice', 'payment'], workKeys: original.content.workKeys, responsibilityConfirmed: true });
-    temporaryDeclarations.push(pending.id);
+    assert.equal(pending.id, pendingId);
+    assert.equal(pending.contentHash, pendingDocument.contentHash, 'reintenta el original anterior sin reescribir su contenido');
     assert.equal(pending.status, 'pending_signature');
     const withDraft = await own({ action: 'overview', providerId: original.providerId });
     assert.equal(withDraft.thirdPartyDefaults.alias, 'cuenta.guardada');
@@ -109,8 +121,10 @@ export async function testSignedThirdParty({ db, deps, own, adminCall, signActua
       assert(chosen, `el tercero ${source} aparece entre los datos reutilizables`);
       assert.deepEqual(Object.keys(chosen).sort(), ['party', 'source']);
       const workKey = newWorks[index].path.replace(/^projects\//, '');
-      const next = await own({ action: 'prepareThirdParty', providerId: original.providerId, attemptId: `reuse-details-${source}`,
-        ...chosen.party, roles: ['invoice', 'payment'], workKeys: [workKey], responsibilityConfirmed: true });
+      const input = { action: 'prepareThirdParty', providerId: original.providerId, attemptId: `reuse-details-${source}`,
+        ...chosen.party, roles: ['invoice', 'payment'], workKeys: [workKey], responsibilityConfirmed: true };
+      if (source === 'signed') await assert.rejects(own(input), /Ingresá el CBU o CVU/);
+      const next = await own({ ...input, cbu: chosen.party.cbu || original.content.party.cbu });
       temporaryDeclarations.push(next.id);
       assert.equal(next.content.party.alias, alias);
       assert.deepEqual(next.content.workKeys, [workKey]);

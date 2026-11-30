@@ -195,7 +195,12 @@ La declaración `third-party-v5` identifica al prestador, el emisor de la factur
 **Trabajos** muestra por proyecto los gastos vinculados a la ficha del proveedor.
 Desde **Autorizar a un tercero** se abre **Mis datos → Quién factura y cobra por mí**,
 donde se puede cargar un tercero nuevo o elegir entre los datos guardados y los usados
-en permisos firmados. GOAT recupera nombre, CUIT y cuenta. La persona debe marcar
+en permisos firmados. GOAT recupera el nombre, el CUIT y los datos de cobro disponibles.
+Para guardar o corregir los datos del tercero y preparar un permiso nuevo, el CBU/CVU
+es obligatorio y el alias es opcional. GOAT comprueba los 22 dígitos y sus verificadores.
+Si el tercero sólo tiene un alias guardado, se puede reutilizar y completar su CBU/CVU.
+Los permisos históricos con alias y las solicitudes ya iniciadas conservan su cuenta y
+su evidencia original. La persona debe marcar
 los trabajos que quiere incluir, uno a uno o todos los que ya aparecen en un proyecto,
 y confirmar nuevamente antes de revisar y firmar el documento.
 

@@ -1,5 +1,5 @@
 const { HttpsError } = require('firebase-functions/v2/https');
-const { hash, id, thirdPartyIdentity } = require('./providerPortalModel');
+const { hash, id, thirdPartyAccountInput, thirdPartyIdentity } = require('./providerPortalModel');
 const { signedProfileRegistration } = require('./providerRegistrationEvidence');
 const { assertProviderPortalAllowed } = require('./providerAdministrativeRecords');
 const fail = (message, details) => { throw new HttpsError('failed-precondition', message, details); };
@@ -56,13 +56,13 @@ function createProviderRegistration({ db, timestamp, clock = () => new Date(), l
   return async (actor, input) => {
     if (input.personalAccountAccepted !== true || input.ownAccountConfirmed !== true) fail('Confirmá que la cuenta Google y los datos bancarios son propios.');
     const form = validateRegistration(input.form, actor, legacyThirdPartyDraft), token = id(input.inviteToken), attempt = id(input.attemptId);
-    const party = legacyThirdPartyDraft ? thirdPartyIdentity(input.party || {}) : null;
     const receiptRef = db.doc(`providerRegistrationSubmissions/${hash({ uid:actor.uid, token, attempt })}`);
-    const fingerprint = hash({ form, party, uid:actor.uid, email:actor.email, token });
     const inviteRef = db.doc(`providerInvites/${token}`);
     const newRef = db.collection('providers').doc();
     return db.runTransaction(async tx => {
       const receipt = (await tx.get(receiptRef)).data();
+      const party = legacyThirdPartyDraft ? thirdPartyIdentity(thirdPartyAccountInput(input.party || {}, Boolean(receipt))) : null;
+      const fingerprint = hash({ form, party, uid:actor.uid, email:actor.email, token });
       if (receipt) {
         if (receipt.fingerprint !== fingerprint) fail('El alta ya se guardó con otros datos. Continuá desde Mi proveedor.');
         return { providerId:receipt.providerId, status:'registered', reused:receipt.reused, resumed:true };

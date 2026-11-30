@@ -76,7 +76,7 @@ function createProviderPortalHandler({
   const registerProvider = createProviderRegistration({ db, timestamp, clock });
   const preferencesRef = (providerId, actor) => db.doc(`providerPortalPreferences/${hash({ providerId, uid: actor.uid })}`);
   async function saveThirdPartyDetails(providerId, actor, input) {
-    const party = thirdPartyDetails(input);
+    const party = thirdPartyDetails(M.thirdPartyAccountInput(input));
     const ref = preferencesRef(providerId, actor);
     await db.runTransaction(async tx => {
       const [provider, membership, preferences] = await Promise.all([
@@ -533,6 +533,12 @@ function createProviderPortalHandler({
           : input.action === "prepareProfile"
             ? "profile"
             : "third_party";
+      const declarationId = hash({
+        uid: actor.uid,
+        attempt: id(input.attemptId),
+      });
+      const ref = db.doc(`providerPortalDeclarations/${declarationId}`);
+      const existing = await ref.get();
       let content;
       const fiscalIdentifier = ['representation', 'profile'].includes(kind)
         ? approvedEin(providerId, provider, actor, (await db.doc(`providerFiscalIdentifierExceptions/${providerId}`).get()).data()) : null;
@@ -576,7 +582,7 @@ function createProviderPortalHandler({
       if (kind === "third_party") {
         if (provider.type !== "persona") fail("Esta alternativa requiere una ficha de persona física. Las empresas no pueden solicitar facturación o cobro mediante terceros.");
         const work = await works(providerId);
-        content = thirdPartyDeclaration(provider, actor, input, work.map(w => w.key));
+        content = thirdPartyDeclaration(provider, actor, input, work.map(w => w.key), { resumeExisting: existing.exists });
         content.workDetails = work
           .filter((w) => content.workKeys.includes(w.key))
           .map((w) => ({
@@ -607,12 +613,6 @@ function createProviderPortalHandler({
         membership.representation ||
         "authorized_representative";
       const contentHash = hash({ kind, providerId, actor, content });
-      const declarationId = hash({
-        uid: actor.uid,
-        attempt: id(input.attemptId),
-      });
-      const ref = db.doc(`providerPortalDeclarations/${declarationId}`);
-      const existing = await ref.get();
       if (existing.exists && existing.data().contentHash !== contentHash)
         fail("El intento anterior tiene otros datos.");
       if (!existing.exists)

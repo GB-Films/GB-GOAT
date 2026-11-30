@@ -9,7 +9,7 @@ import { thirdPartyFormDefaults, type ThirdPartyChoice } from './thirdPartyDefau
 
 const choices: ThirdPartyChoice[] = [
   { source: 'signed', party: { name: 'Persona autorizada', cuit: '20333333334', alias: 'cuenta.firmada' } },
-  { source: 'saved', party: { name: 'Persona guardada', cuit: '20444444445', cbu: '0000000000000000000001' } },
+  { source: 'saved', party: { name: 'Persona guardada', cuit: '20444444445', cbu: '0000003101234567891235' } },
 ];
 const works = [
   { key: 'p/areaExpenses/w', projectName: 'Rodaje', description: 'Sonido', total: 100, paid: 0 },
@@ -21,7 +21,8 @@ test('la solicitud del tercero muestra emisor, CUIT y cuenta, sin requerir docum
   const html = renderToStaticMarkup(createElement(ThirdPartyAuthorizationForm, {
     works, party: thirdPartyFormDefaults(null), onChange: () => {}, onPrepare: async () => {}, busy: false,
   }));
-  assert.equal((html.match(/type="text"/g) || []).length, 3);
+  assert.equal((html.match(/type="text"/g) || []).length, 4);
+  assert.match(html, /Alias \(opcional\)<\/span><input type="text"/);
   assert(!/type="file"|type="date"|Vigente hasta|constancia|Relación con|Actividad|Motivo|Correo del tercero/.test(html));
   assert(html.includes('Tu cuenta propia se conserva en Mis datos'));
   assert(html.includes('cuenta debe corresponder al titular de la factura'));
@@ -33,22 +34,25 @@ test('la solicitud del tercero muestra emisor, CUIT y cuenta, sin requerir docum
 
 test('reutiliza datos guardados y firmados y envía únicamente los trabajos elegidos tras confirmar', async () => {
   const dom = new JSDOM('<div id="app"></div>');
+  Object.assign(dom.window.HTMLElement.prototype, { attachEvent() {}, detachEvent() {} });
   const original = { window: globalThis.window, document: globalThis.document, IS_REACT_ACT_ENVIRONMENT: (globalThis as any).IS_REACT_ACT_ENVIRONMENT };
   Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
   const container = dom.window.document.getElementById('app')!, root = createRoot(container);
   const prepared: any[] = [];
+  const saved: any[] = [];
   function Example() {
     const [party, setParty] = useState(() => thirdPartyFormDefaults({ thirdPartyChoices: choices }));
     return createElement(ThirdPartyAuthorizationForm, { choices, works, party, onChange: setParty, busy: false,
       authorizations: [{ id: 'signed', name: 'Persona autorizada', workCount: 1, scope: 'Rodaje anterior · Sonido' }],
-      onRevoke: () => {}, onPrepare: async input => { prepared.push(input); } });
+      onRevoke: () => {}, onPrepare: async input => { prepared.push(input); }, onSave: async input => { saved.push(input); } });
   }
   try {
     await act(async () => root.render(createElement(Example)));
     const select = container.querySelector('select')!;
-    const [name, cuit, account] = [...container.querySelectorAll<HTMLInputElement>('input[type=text]')];
+    const [name, cuit, cbu, alias] = [...container.querySelectorAll<HTMLInputElement>('input[type=text]')];
     const [project, first, second, other, consent] = [...container.querySelectorAll<HTMLInputElement>('input[type=checkbox]')];
     const submit = container.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    const save = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Guardar datos del tercero')!;
     const click = async (element: HTMLInputElement | HTMLButtonElement) => { await act(async () => element.click()); };
     const choose = async (value: string) => {
       select.value = value;
@@ -57,7 +61,7 @@ test('reutiliza datos guardados y firmados y envía únicamente los trabajos ele
     assert.match(select.options[1].text, /Usado en un permiso firmado/);
     assert.match(select.options[2].text, /Datos cargados/);
     assert.match(container.textContent!, /Revocar permiso/);
-    assert.equal(account.value, 'cuenta.firmada');
+    assert.deepEqual([cbu.value, alias.value], ['', 'cuenta.firmada']);
     assert(submit.disabled && !first.checked && !second.checked && !other.checked);
     container.querySelector('summary')!.click();
     await click(project);
@@ -66,20 +70,28 @@ test('reutiliza datos guardados y firmados y envía únicamente los trabajos ele
     assert(project.indeterminate && first.checked && !second.checked);
     await click(consent);
     assert(!submit.disabled);
+    await click(submit);
+    await click(save);
+    assert.equal(prepared.length, 0);
+    assert.equal(saved.length, 0);
+    assert.equal(dom.window.document.activeElement, cbu);
+    assert.match(container.querySelector('[role=alert]')!.textContent!, /Ingresá el CBU o CVU del tercero/);
     await choose('1');
-    assert.deepEqual([name.value, cuit.value, account.value], ['Persona guardada', '20444444445', '0000000000000000000001']);
+    assert.deepEqual([name.value, cuit.value, cbu.value, alias.value], ['Persona guardada', '20444444445', '0000003101234567891235', '']);
     assert(!consent.checked && submit.disabled);
+    await click(save);
     await click(consent);
     await click(submit);
     assert.deepEqual(prepared[0].workKeys, [works[0].key]);
-    assert.equal(prepared[0].cbu, '0000000000000000000001');
+    assert.equal(prepared[0].cbu, '0000003101234567891235');
+    assert.equal(prepared[0].alias, '');
+    assert.equal(saved[0].cbu, prepared[0].cbu);
     await choose('0');
     assert.equal(name.value, 'Persona autorizada');
     assert(!consent.checked);
     await click(consent);
     await click(submit);
-    assert.deepEqual(prepared[1].workKeys, [works[0].key]);
-    assert.equal(prepared[1].alias, 'cuenta.firmada');
+    assert.equal(prepared.length, 1, 'un permiso firmado con alias requiere completar el CBU/CVU al reutilizar sus datos');
   } finally {
     await act(async () => root.unmount());
     Object.assign(globalThis, original);

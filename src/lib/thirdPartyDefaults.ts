@@ -2,7 +2,7 @@ export type ThirdPartyDetails = { name?: string; cuit?: string; cbu?: string; al
 export type ThirdPartyChoice = { source: 'signed' | 'saved'; party: ThirdPartyDetails };
 
 export function thirdPartyPartyFields(details?: ThirdPartyDetails | null) {
-  return { name: details?.name || '', cuit: details?.cuit || '', account: details?.cbu || details?.alias || '' };
+  return { name: details?.name || '', cuit: details?.cuit || '', cbu: details?.cbu || '', alias: details?.alias || '' };
 }
 
 export function thirdPartyFormDefaults(view: any) {

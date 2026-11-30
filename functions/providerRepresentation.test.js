@@ -67,21 +67,26 @@ test('se conservan representaciones antiguas revisadas con su versión y asociac
   assert.equal(companySigningAuthority(provider, approval, { status: 'active', email: actor.email, declarationId: 'legacy', companyReviewVersion: 'company-representation-v2' }).method, undefined);
 });
 const person = { type: 'persona', name: 'Prestador', lastName: 'Ejemplo', dni: '12345678', bankAccount_alias: 'cuenta.propia' };
-const thirdInput = { name: 'Emisor y beneficiario', cuit: '20333333334', alias: 'cuenta.emisor', responsibilityConfirmed: true, roles: ['invoice', 'payment'], workKeys: ['project/areaExpenses/work'], expiresOn: '2026-12-31' };
+const thirdInput = { name: 'Emisor y beneficiario', cuit: '20333333334', cbu: '1230001901234567891235', responsibilityConfirmed: true, roles: ['invoice', 'payment'], workKeys: ['project/areaExpenses/work'], expiresOn: '2026-12-31' };
 test('tercero sólo requiere nombre, CUIT y cuenta: no documentos, ni doble captura del titular, ni cambio del banco propio', () => {
   const before = JSON.stringify(person);
   const content = thirdPartyDeclaration(person, actor, thirdInput, thirdInput.workKeys);
   assert.equal(content.party.holder, thirdInput.name);
   assert.equal(content.party.holderCuit, thirdInput.cuit);
-  assert.equal(content.party.alias, thirdInput.alias);
+  assert.equal(content.party.cbu, thirdInput.cbu);
+  assert.equal(content.party.alias, '');
   assert.equal(content.ownAccount.alias, person.bankAccount_alias);
   assert.equal(content.evidence, undefined);
   assert.equal(content.party.relationship, undefined);
   assert.equal(content.expiresOn, undefined);
   assert.equal(content.validity, 'until_revoked');
   assert.equal(JSON.stringify(person), before);
-  for (const value of [thirdInput.name, thirdInput.cuit, thirdInput.alias, 'bajo mi responsabilidad', 'no constituye una verificación bancaria automática', 'se aplica automáticamente', 'sin aprobación administrativa posterior']) assert.ok(content.terms.includes(value));
-  assert.throws(() => thirdPartyDeclaration(person, actor, { ...thirdInput, alias: '', cbu: '' }, thirdInput.workKeys));
+  for (const value of [thirdInput.name, thirdInput.cuit, thirdInput.cbu, 'bajo mi responsabilidad', 'no constituye una verificación bancaria automática', 'se aplica automáticamente', 'sin aprobación administrativa posterior']) assert.ok(content.terms.includes(value));
+  for (const cbu of ['', '1230001401234567891235', '1230001901234567891236', '0'.repeat(22), '123'])
+    assert.throws(() => thirdPartyDeclaration(person, actor, { ...thirdInput, alias: 'emisor.alias', cbu }, thirdInput.workKeys), /CBU o CVU/);
+  const formatted = thirdPartyDeclaration(person, actor, { ...thirdInput, cbu: '00000031 01234567891235', alias: 'emisor.alias' }, thirdInput.workKeys);
+  assert.equal(formatted.party.cbu, '0000003101234567891235');
+  assert.equal(formatted.party.alias, 'emisor.alias');
   assert.throws(() => thirdPartyDeclaration(person, actor, { ...thirdInput, holderCuit: '20333333335' }, thirdInput.workKeys));
   assert.throws(() => thirdPartyDeclaration(person, actor, { ...thirdInput, responsibilityConfirmed: false }, thirdInput.workKeys));
 });

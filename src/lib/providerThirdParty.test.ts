@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { emptyThirdParty, providerFiscalErrors, thirdPartyDraftErrors, initialThirdPartyCapture, thirdPartyCapture } from "./providerThirdParty";
-const party = { ...emptyThirdParty, name: "Familiar", relationship: "Hermana", activity: "Fotografía", cuit: "20333333334", holder: "Familiar", alias: "alias.familiar" };
+const party = { ...emptyThirdParty, name: "Familiar", relationship: "Hermana", activity: "Fotografía", cuit: "20333333334", holder: "Familiar", cbu: "1230001901234567891235" };
 const own = { type: "persona", cuit: "", bankAccount_cbu: "", bankAccount_alias: "" };
 test("third-party billing never exempts the supplier from supplying their own bank account", () => {
   assert.ok(providerFiscalErrors(own, true, party).bankAccount);
@@ -16,7 +16,8 @@ test("third-party billing never exempts the supplier from supplying their own ba
 });
 test("third-party intake requires relationship, actual third-party activity, CUIT and bank holder/account", () => {
   assert.deepEqual(thirdPartyDraftErrors(party), {});
-  for (const key of ["name", "relationship", "activity", "cuit", "holder", "alias"]) assert.ok(Object.keys(thirdPartyDraftErrors({ ...party, [key]: "" })).length);
+  for (const key of ["name", "relationship", "activity", "cuit", "holder", "cbu"]) assert.ok(Object.keys(thirdPartyDraftErrors({ ...party, [key]: "" })).length);
+  assert.ok(thirdPartyDraftErrors({ ...party, cbu: "", alias: "alias.familiar" }).cbu);
   for (const invalid of [{ cuit: "123" }, { cbu: "123" }, { activity: "a".repeat(501) }]) assert.ok(Object.keys(thirdPartyDraftErrors({ ...party, ...invalid })).length);
   assert.ok(providerFiscalErrors(own, true, emptyThirdParty).thirdParty);
 });
