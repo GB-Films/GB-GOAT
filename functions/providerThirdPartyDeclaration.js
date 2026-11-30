@@ -16,7 +16,7 @@ function thirdPartyIsCurrent(content, now = new Date()) {
 }
 
 function thirdPartyAccountKey(party) {
-  return JSON.stringify([party.cuit, party.cbu || party.alias.toLowerCase(), party.name.toLowerCase()]);
+  return JSON.stringify([party.cuit, party.cbu, party.alias.toLowerCase(), party.name.toLowerCase()]);
 }
 
 function signedThirdParties(declarations, actor) {
@@ -55,10 +55,12 @@ function thirdPartyChoices(signed, entered) {
   return [...result.values()];
 }
 
-function thirdPartyDeclaration(provider, actor, input, workKeys) {
+function thirdPartyDeclaration(provider, actor, input, workKeys, { resumeExisting = false } = {}) {
+  const roles = [...new Set(M.list(input.roles))].sort();
+  if (roles.join(',') !== 'invoice,payment') M.fail('La solicitud debe identificar a la misma persona como emisor de factura y beneficiario del pago.');
+  input = M.thirdPartyAccountInput(input, resumeExisting);
   const party = thirdPartyDetails(input);
   const result = M.thirdParty({ ...input, holder: input.name }, workKeys, false, false);
-  if (result.roles.join(',') !== 'invoice,payment') M.fail('La solicitud debe identificar a la misma persona como emisor de factura y beneficiario del pago.');
   if (input.responsibilityConfirmed !== true) M.fail('Confirmá que solicitás la facturación y el cobro mediante la persona y cuenta indicadas, bajo tu responsabilidad.');
   result.party = party;
   result.signerDni = M.text(provider.dni || provider.dniNormalized).replace(/\D/g, '');

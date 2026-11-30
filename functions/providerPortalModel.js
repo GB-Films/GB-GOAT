@@ -1,6 +1,7 @@
 const { createHash } = require("node:crypto");
 const { isInternalBudgetEstimate } = require('./internalBudgetEstimate');
 const { HttpsError } = require("firebase-functions/v2/https");
+const { validateThirdPartyCbu } = require('./thirdPartyCbu.mjs');
 const fail = (message) => {
   throw new HttpsError("failed-precondition", message);
 };
@@ -96,6 +97,15 @@ function profileChanges(before, input, allowUnchanged = false, fiscalIdentifier 
   if (!Object.keys(result).length && !allowUnchanged) fail("No hay cambios.");
   return result;
 }
+function thirdPartyAccountInput(input, resumeExisting = false) {
+  const { cbu, error } = validateThirdPartyCbu(input.cbu);
+  if (error) {
+    if (!resumeExisting) fail(error);
+    return input;
+  }
+  return { ...input, cbu };
+}
+
 function thirdPartyIdentity(input, payment = true, requireContext = true) {
   for (const [key, max] of Object.entries({ name: 160, cuit: 30, email: 300, relationship: 300, activity: 500, holder: 160, cbu: 22, alias: 100 })) {
     if (input[key] != null && (typeof input[key] !== "string" || input[key].length > max)) fail("Revisá los datos del tercero.");
@@ -257,6 +267,7 @@ module.exports = {
   COMMON,
   profileChanges,
   thirdParty,
+  thirdPartyAccountInput,
   thirdPartyIdentity,
   accessCandidates,
   publicProfile,

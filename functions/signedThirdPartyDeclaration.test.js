@@ -3,10 +3,11 @@ const assert = require('node:assert/strict');
 const { hash } = require('./providerPortalModel');
 const { thirdPartyDeclaration, signedThirdParties, thirdPartyChoices } = require('./providerThirdPartyDeclaration');
 const { checkSignedThirdParty, needsThirdPartyApplication } = require('./signedThirdPartyDeclaration');
+const { authorizedParty } = require('./providerAuthorization');
 const actor = { uid: 'supplier-test', email: 'supplier@example.test' };
 const provider = { type: 'persona', name: 'Persona de prueba', dni: '12345678', bankAccount_alias: 'cuenta.propia' };
 const membership = { status: 'active', email: actor.email };
-const content = thirdPartyDeclaration(provider, actor, { name: 'Tercero de prueba', cuit: '20333333334', alias: 'cuenta.tercero', roles: ['invoice', 'payment'], responsibilityConfirmed: true, workKeys: ['project/areaExpenses/work'] }, ['project/areaExpenses/work']);
+const content = thirdPartyDeclaration(provider, actor, { name: 'Tercero de prueba', cuit: '20333333334', alias: 'cuenta.tercero', roles: ['invoice', 'payment'], responsibilityConfirmed: true, workKeys: ['project/areaExpenses/work'] }, ['project/areaExpenses/work'], { resumeExisting: true });
 const declaration = { kind: 'third_party', providerId: 'supplier', actor, status: 'pending_signature', content };
 const now = new Date('2026-11-03');
 function check(d = declaration, p = provider, m = membership, proofChanges = {}) {
@@ -33,6 +34,14 @@ test('no permite aplicar una firma ajena, incompleta, con hash alterado o asocia
   for (const p of [null, { ...provider, type: 'empresa' }, { ...provider, dni: '23456789' }]) assert.throws(() => check(declaration, p));
   for (const p of [{ ...provider, portalAccessEmail: 'other@example.test' }, { ...provider, personalGoogleAccount: { uid: 'other', email: actor.email } }, { ...provider, personalGoogleAccount: { uid: actor.uid, email: 'other@example.test' } }]) assert.throws(() => check(declaration, p));
   assert.throws(() => checkSignedThirdParty({ ...declaration, contentHash: 'forged' }, provider, membership, { complete: true }, now));
+});
+
+test('los pagos conservan el alias exacto de una autorización histórica firmada', () => {
+  const active = { ...declaration, status: 'active', effectiveRoles: ['invoice', 'payment'], proof: { complete: true } };
+  const payment = { kind: 'payment', providerId: active.providerId, method: 'transfer', payeeName: content.party.name, payeeCuit: content.party.cuit, account: content.party.alias,
+    allocations: [{ projectId: 'project', collectionName: 'areaExpenses', itemId: 'work', invoiceId: 'test-invoice' }] };
+  assert.equal(authorizedParty(payment, active, now).party.alias, content.party.alias);
+  assert.throws(() => authorizedParty({ ...payment, account: 'cuenta.otra' }, active, now), /cuenta y CUIT autorizados/);
 });
 
 test('no inventa roles no firmados, alcance ni vigencia y exige cuenta del emisor', () => {

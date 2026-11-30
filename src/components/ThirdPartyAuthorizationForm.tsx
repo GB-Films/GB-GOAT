@@ -3,14 +3,16 @@ import { ChevronRight } from 'lucide-react';
 import { groupPortalWorks, type PortalWork } from './ProviderWorkList';
 import { portalErrorMessage } from '../lib/providerPortalUi';
 import { thirdPartyPartyFields, type ThirdPartyChoice } from '../lib/thirdPartyDefaults';
+import { validateThirdPartyCbu } from '../../functions/thirdPartyCbu.mjs';
 
 type RevocableAuthorization = { id: string; name: string; workCount: number; scope: string };
-type FormParty = { name: string; cuit: string; account: string; workKeys: string[]; responsibilityConfirmed: boolean };
+type FormParty = ReturnType<typeof thirdPartyPartyFields> & { workKeys: string[]; responsibilityConfirmed: boolean };
 const maxWorks = 50;
 const fields = [
   { key: 'name', label: 'Nombre o razón social', maxLength: 160 },
   { key: 'cuit', label: 'CUIT', maxLength: 30, inputMode: 'numeric' },
-  { key: 'account', label: 'CBU/CVU o alias', maxLength: 100 },
+  { key: 'cbu', label: 'CBU/CVU', maxLength: 64, inputMode: 'numeric' },
+  { key: 'alias', label: 'Alias (opcional)', maxLength: 100 },
 ] as const;
 
 export function ThirdPartyAuthorizationForm({ works, party, onChange, onPrepare, onSave, busy, embedded = false,
@@ -21,21 +23,27 @@ export function ThirdPartyAuthorizationForm({ works, party, onChange, onPrepare,
   onRevoke?: (id: string) => void; revocationNotice?: string;
 }) {
   const form = useRef<HTMLFormElement>(null);
+  const cbuInput = useRef<HTMLInputElement>(null);
+  const cbuMessageId = useId();
   const feedbackId = useId();
   const [saving, setSaving] = useState(false), [notice, setNotice] = useState(''), [error, setError] = useState('');
   const [saveError, setSaveError] = useState('');
+  const [cbuError, setCbuError] = useState('');
   const projects = groupPortalWorks(works);
   const visible = new Set(works.map(work => work.key));
   const selected = new Set(party.workKeys.filter(key => visible.has(key)));
   const selectionChanged = selected.size !== party.workKeys.length;
   const choiceIndex = choices.findIndex(choice => {
     const fields = thirdPartyPartyFields(choice.party);
-    return fields.name === party.name && fields.cuit === party.cuit && fields.account === party.account;
+    return fields.name === party.name && fields.cuit === party.cuit && fields.cbu === party.cbu && fields.alias === party.alias;
   });
-  const details = () => {
-    const account = party.account.trim();
+  const validatedDetails = () => {
+    const { cbu, error } = validateThirdPartyCbu(party.cbu);
+    setCbuError(error);
+    if (error) { cbuInput.current?.focus(); return null; }
+    if (!form.current?.reportValidity()) return null;
     return { name: party.name.trim(), cuit: party.cuit.trim(), holder: party.name.trim(), holderCuit: party.cuit.trim(),
-      cbu: /^\d+$/.test(account) ? account : '', alias: /^\d+$/.test(account) ? '' : account };
+      cbu, alias: party.alias.trim() };
   };
   const selectWorks = (keys: string[], checked: boolean) => {
     const next = new Set(selected);
@@ -48,11 +56,13 @@ export function ThirdPartyAuthorizationForm({ works, party, onChange, onPrepare,
     onChange({ ...party, workKeys: [...next], responsibilityConfirmed: false });
   };
   const workLabel = `${selected.size} ${selected.size === 1 ? 'trabajo seleccionado' : 'trabajos seleccionados'}`;
-  return <form ref={form} className="space-y-3 sm:space-y-4" onSubmit={async event => {
+  return <form ref={form} noValidate className="space-y-3 sm:space-y-4" onSubmit={async event => {
     event.preventDefault();
     if (busy || saving || selectionChanged || !selected.size || !party.responsibilityConfirmed) return;
     setError(''); setNotice('');
-    try { await onPrepare({ ...details(), responsibilityConfirmed: true, roles: ['invoice', 'payment'], workKeys: [...selected].sort() }); }
+    const details = validatedDetails();
+    if (!details) return;
+    try { await onPrepare({ ...details, responsibilityConfirmed: true, roles: ['invoice', 'payment'], workKeys: [...selected].sort() }); }
     catch (error) { setError(portalErrorMessage(error as Error)); }
   }}>
     {!embedded && <h2 className="font-bold">Quién factura y cobra por mí</h2>}
@@ -72,29 +82,39 @@ export function ThirdPartyAuthorizationForm({ works, party, onChange, onPrepare,
         <select className="h-10 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 text-base sm:text-sm" value={choiceIndex === -1 ? '' : String(choiceIndex)}
           onChange={event => {
             const choice = event.target.value === '' ? undefined : choices[Number(event.target.value)];
-            setError(''); setSaveError(''); setNotice('');
+            setError(''); setSaveError(''); setNotice(''); setCbuError('');
             onChange({ ...party, ...thirdPartyPartyFields(choice?.party), responsibilityConfirmed: false });
           }}>
           <option value="">Cargar otro tercero</option>
-          {choices.map(({ party, source }, index) => <option key={index} value={index}>{party.name} · {party.cbu ? `Cuenta terminada en ${party.cbu.slice(-4)}` : party.alias} · {source === 'signed' ? 'Usado en un permiso firmado' : 'Datos cargados'}</option>)}
+          {choices.map(({ party, source }, index) => <option key={index} value={index}>{party.name} · {party.cbu && `Cuenta terminada en ${party.cbu.slice(-4)} · `}{party.alias && `${party.alias} · `}{source === 'signed' ? 'Usado en un permiso firmado' : 'Datos cargados'}</option>)}
         </select>
-        <span className="text-xs text-slate-600">Al elegirlo se completan su nombre, CUIT y cuenta. Revisalos antes de seguir.</span>
+        <span className="text-xs text-slate-600">Al elegirlo se completan los datos guardados. Revisalos antes de seguir.</span>
       </label>}
-      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[1.35fr_.85fr_1.15fr]">
+      <div className="grid gap-2 sm:grid-cols-2">
         {fields.map(field => <label key={field.key} className="grid min-w-0 content-start gap-1 text-sm">
           <span>{field.label}</span>
-          <input required type="text" maxLength={field.maxLength} inputMode={'inputMode' in field ? field.inputMode : undefined}
+          <input required={field.key !== 'alias'} type="text" maxLength={field.maxLength} inputMode={'inputMode' in field ? field.inputMode : undefined}
+            ref={field.key === 'cbu' ? cbuInput : undefined} aria-invalid={field.key === 'cbu' && !!cbuError || undefined}
+            aria-describedby={field.key === 'cbu' ? cbuMessageId : undefined}
             className="h-10 w-full rounded-lg border border-slate-300 px-2.5 text-base sm:text-sm" value={party[field.key] || ''}
-            onChange={event => { setNotice(''); setError(''); setSaveError(''); onChange({ ...party, [field.key]: event.target.value, responsibilityConfirmed: false }); }} />
+            onChange={event => {
+              setNotice(''); setError(''); setSaveError('');
+              if (field.key === 'cbu') setCbuError('');
+              onChange({ ...party, [field.key]: event.target.value, responsibilityConfirmed: false });
+            }} />
+          {field.key === 'cbu' && <span id={cbuMessageId} role={cbuError ? 'alert' : undefined} className={cbuError ? 'text-xs text-rose-800' : 'text-xs text-slate-600'}>
+            {cbuError || (!party.cbu && party.alias ? 'Este tercero tiene un alias guardado. Completá su CBU/CVU para seguir.' : 'Ingresá los 22 números de la cuenta del tercero.')}
+          </span>}
         </label>)}
       </div>
       <p className="text-xs text-slate-600">La cuenta debe corresponder al titular de la factura. Tu cuenta propia se conserva en Mis datos.</p>
       {onSave && <div className="flex flex-wrap items-center gap-2">
         <button type="button" disabled={busy || saving} className="portal-button"
           onClick={async () => {
-            if (!form.current?.reportValidity()) return;
+            const details = validatedDetails();
+            if (!details) return;
             setSaveError(''); setNotice(''); setSaving(true);
-            try { await onSave(details()); setNotice('Datos guardados. Podés elegir este tercero en un próximo permiso.'); }
+            try { await onSave(details); setNotice('Datos guardados. Podés elegir este tercero en un próximo permiso.'); }
             catch (error) { setSaveError(portalErrorMessage(error as Error)); }
             finally { setSaving(false); }
           }}>{saving ? 'Guardando…' : 'Guardar datos del tercero'}</button>

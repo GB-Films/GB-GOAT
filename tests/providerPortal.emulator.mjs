@@ -516,7 +516,9 @@ try {
   );
   await db.doc('projects/project/areaExpenses/third-party-work').set({ providerId: 'supplier', description: 'Trabajo cobrado por tercero', area: 'Campo', total: 100, paymentHistory: [] });
   const declarationsBeforeSaving = (await db.collection('providerPortalDeclarations').get()).size;
-  const savedParty = { name: 'Familiar', cuit: '20333333334', alias: 'family.alias' };
+  const savedParty = { name: 'Familiar', cuit: '20333333334', cbu: '1230001901234567891235', alias: 'family.alias' };
+  await assert.rejects(own({ action: 'saveThirdPartyDetails', providerId: 'supplier', ...savedParty, cbu: '' }), /Ingresá el CBU o CVU/);
+  await assert.rejects(own({ action: 'saveThirdPartyDetails', providerId: 'supplier', ...savedParty, cbu: '1230001901234567891236' }), /no es válido/);
   await own({ action: 'saveThirdPartyDetails', providerId: 'supplier', ...savedParty });
   assert.equal((await own({ action: 'overview', providerId: 'supplier' })).thirdPartyDefaults.alias, 'family.alias');
   assert.equal((await db.collection('providerPortalDeclarations').get()).size, declarationsBeforeSaving, 'guardar datos no crea una autorización');
@@ -524,19 +526,23 @@ try {
   await assert.rejects(other({ action: 'saveThirdPartyDetails', providerId: 'supplier', ...savedParty }));
   const privatePreference = `providerPortalPreferences/${hash({ providerId: 'supplier', uid: 'own' })}`;
   for (const uid of ['own', 'admin']) await assertFails(getDoc(doc(authContext(uid).firestore(), privatePreference)));
-  const third = await own({
+  const thirdRequest = {
     action: "prepareThirdParty",
     providerId: "supplier",
     attemptId: "party-1",
     name: "Familiar",
     cuit: "20333333334",
     holder: "Familiar",
+    cbu: savedParty.cbu,
     alias: "family.alias",
     roles: ["payment", "invoice"],
     workKeys: ["project/areaExpenses/third-party-work"],
     expiresOn: "2026-12-31",
     responsibilityConfirmed: true,
-  });
+  };
+  await assert.rejects(own({ ...thirdRequest, cbu: '' }), /Ingresá el CBU o CVU/);
+  assert.equal((await db.collection('providerPortalDeclarations').get()).size, declarationsBeforeSaving);
+  const third = await own(thirdRequest);
   // The browser opens this session before sending the signature to GB Sign.
   const previousKey = process.env.GB_SIGN_WEB_API_KEY;
   const fakeKey = 'emulator-only-signing-key';
@@ -586,7 +592,7 @@ try {
     currency: "ARS",
     method: "transfer",
     payeeName: "Familiar",
-    account: "family.alias",
+    account: savedParty.cbu,
     payeeCuit: "20333333334",
     reference: "test-authorized",
     thirdPartyAuthorizationId: third.id,
@@ -752,7 +758,7 @@ try {
     .download();
   assert(pdf.length > 100);
   // Compatibility intake: own bank account is mandatory; third-party data stay separate.
-  const intakeParty = { name: "Familiar del nuevo prestador", relationship: "Hermana", activity: "Servicios de fotografía", cuit: "20333333334", holder: "Familiar", cbu: "", alias: "family.alias" };
+  const intakeParty = { name: "Familiar del nuevo prestador", relationship: "Hermana", activity: "Servicios de fotografía", cuit: "20333333334", holder: "Familiar", cbu: "0000003101234567891235", alias: "" };
   const intakeForm = { type: "persona", name: "Persona", lastName: "Nueva", dni: "23456789", cuit: "", phone: "1111111111", address: "Domicilio", category: "Otra", categoryOther: "Sonido", email: "own@example.test", bankAccount_cbu: "", bankAccount_alias: "own.new.alias" };
   const register = (changes = {}) => own({ action: "registerThirdPartyIntake", inviteToken: "new-person", attemptId: "new-person-1", form: intakeForm, party: intakeParty, personalAccountAccepted: true, ...changes });
   await db.doc("providerInvites/new-person").set({ status: "pending", used: false, projectId: "project", collectionName: "areaExpenses", expenseId: "new-person-work", expiresAt: admin.firestore.Timestamp.fromDate(new Date("2026-12-31")) });
@@ -760,6 +766,7 @@ try {
   const beforeIntake = (await db.collection("providers").get()).size;
   await assert.rejects(register({ form: { ...intakeForm, type: "empresa" } }), /sólo para personas/);
   await assert.rejects(register({ form: { ...intakeForm, bankAccount_alias: '' } }), /CBU o alias propio/);
+  await assert.rejects(register({ party: { ...intakeParty, cbu: '', alias: 'alias.historico' } }), /Ingresá el CBU o CVU/);
   await assert.rejects(register({ party: { ...intakeParty, relationship: "" } }), /relación/);
   await assert.rejects(register({ party: { ...intakeParty, activity: "" } }), /actividad/);
   await assert.rejects(register({ personalAccountAccepted: false }), /cuenta Google/);
