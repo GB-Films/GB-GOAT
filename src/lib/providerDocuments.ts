@@ -16,6 +16,6 @@ export function getProviderExpenseDocuments(item: any) {
     invoiceDocuments: uniqueProviderDocuments(getExpenseInvoices(item)),
     otherReceiptDocuments: uniqueProviderDocuments(Array.isArray(item.otherReceipts) ? item.otherReceipts : []),
     paymentReceiptDocuments: uniqueProviderDocuments((Array.isArray(item.paymentHistory) ? item.paymentHistory : [])
-      .flatMap((payment: any) => [payment.receipt, ...(Array.isArray(payment.reimbursements) ? payment.reimbursements.map((entry: any) => entry.receipt) : [])])),
+      .flatMap((payment: any) => [payment?.receipt, ...(Array.isArray(payment?.reimbursements) ? payment.reimbursements.map((entry: any) => entry?.receipt) : [])])),
   };
 }

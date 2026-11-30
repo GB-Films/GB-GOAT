@@ -27,7 +27,9 @@ interface ProviderProjectExpense {
   paid: number;
   debt: number;
   paymentDate?: unknown;
-  payments: { id: string | number; amount: number; date?: unknown; loadedBy?: string; detail?: string }[];
+  payments: { id: string | number; amount: number; date?: unknown; loadedBy?: string; detail?: string; kind?: 'advance' | 'reimbursement' }[];
+  ownAdvance?: { advanced: number; reimbursed: number; pending: number };
+  invoicePayment?: { total: number; paid: number; debt: number };
   invoiceDocuments?: ExpenseInvoiceDocument[];
   otherReceiptDocuments?: ExpenseInvoiceDocument[];
   paymentReceiptDocuments?: ExpenseInvoiceDocument[];
@@ -100,12 +102,19 @@ export function ProviderProjectList({ projects, lines, initialProjectId, onOpenS
               </tr></thead>
               <tbody className="divide-y divide-slate-100">{expenses.map(line => {
                 const hasDocuments = !!(line.invoiceDocuments?.length || line.otherReceiptDocuments?.length || line.paymentReceiptDocuments?.length || line.sharedDocuments?.length);
+                const invoicePayment = line.invoicePayment || line;
                 return <tr key={line.id} className="align-top hover:bg-slate-50/50">
                   <td colSpan={expenses.length > 1 ? 1 : 4} className="px-3 py-2"><div className="truncate font-medium text-slate-900" title={`${line.description} · ${line.area} · ${line.source}`}>{line.description}</div>
+                    {line.ownAdvance && <p className="mt-1 text-[10px] leading-relaxed text-slate-600">
+                      <span className="font-semibold text-amber-900">Adelanto del proveedor {money(line.ownAdvance.advanced)}</span>
+                      {' · '}Devuelto {money(line.ownAdvance.reimbursed)}{' · '}Pendiente de devolución {money(line.ownAdvance.pending)}
+                    </p>}
                     {!!line.paymentDate && !line.payments.length && !line.paid && <span className="text-[10px] text-slate-500">Fecha prevista: {date(line.paymentDate)}</span>}
-                    {line.payments.length > 0 && <details className="mt-1 text-[10px] text-slate-500"><summary className="cursor-pointer hover:text-slate-900">{line.payments.length === 1 ? 'Ver pago' : `Ver ${line.payments.length} pagos`}</summary>
+                    {line.payments.length > 0 && <details className="mt-1 text-[10px] text-slate-500"><summary className="cursor-pointer hover:text-slate-900">{line.ownAdvance || line.source === 'Reintegro a tercero' ? 'Ver movimientos' : line.payments.length === 1 ? 'Ver pago' : `Ver ${line.payments.length} pagos`}</summary>
                       <ul className="mt-1 space-y-1">{line.payments.map(payment => <li key={payment.id}>
-                        <b className="text-emerald-700">{money(payment.amount)}</b> · {date(payment.date)}
+                        <b className={payment.kind === 'advance' ? 'text-amber-800' : 'text-emerald-700'}>
+                          {payment.kind === 'advance' ? 'Adelanto ' : payment.kind === 'reimbursement' ? 'Devolución ' : ''}{money(payment.amount)}
+                        </b> · {date(payment.date)}
                         {payment.loadedBy && <span> · {payment.loadedBy}</span>}{payment.detail && <span> · {payment.detail}</span>}
                       </li>)}</ul>
                     </details>}
@@ -113,11 +122,11 @@ export function ProviderProjectList({ projects, lines, initialProjectId, onOpenS
                   {expenses.length > 1 && <><td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{money(line.total)}</td><td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-emerald-600">{money(line.paid)}</td><td className={`whitespace-nowrap px-3 py-2 text-right font-semibold tabular-nums ${line.debt > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>{money(line.debt)}</td></>}
                   <td className="px-3 py-2"><div className="flex flex-wrap gap-1">
                     {line.sharedDocuments?.map(document => <button key={document.id} type="button" disabled={!!opening || !onOpenSharedDocument} title={`${document.name} · Documento compartido`} aria-label={`Abrir ${document.name}`}
-                      className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[9px] font-bold disabled:opacity-50 ${document.kind === 'invoice' ? line.debt <= 0 ? 'border-emerald-100 bg-emerald-50 text-emerald-700' : line.paid > 0 ? 'border-amber-100 bg-amber-50 text-amber-700' : 'border-rose-100 bg-rose-50 text-rose-700' : document.kind === 'payment' ? 'border-violet-100 bg-violet-50 text-violet-700' : 'border-blue-100 bg-blue-50 text-blue-700'}`}
+                      className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[9px] font-bold disabled:opacity-50 ${document.kind === 'invoice' ? invoicePayment.debt <= 0 ? 'border-emerald-100 bg-emerald-50 text-emerald-700' : invoicePayment.paid > 0 ? 'border-amber-100 bg-amber-50 text-amber-700' : 'border-rose-100 bg-rose-50 text-rose-700' : document.kind === 'payment' ? 'border-violet-100 bg-violet-50 text-violet-700' : 'border-blue-100 bg-blue-50 text-blue-700'}`}
                       onClick={async () => { if (!onOpenSharedDocument) return; setOpening(document.id); setError(''); try { await onOpenSharedDocument(document.id, { projectId: line.projectId, collectionName: line.collectionName || '', itemId: line.expenseId || '' }); } catch { setError('No se pudo abrir el comprobante. Volvé a intentar.'); } finally { setOpening(''); } }}>
                       {document.kind === 'invoice' ? <FileText className="h-3 w-3"/> : <Paperclip className="h-3 w-3"/>}{opening === document.id ? 'Abriendo…' : document.kind === 'invoice' ? 'Factura' : document.kind === 'payment' ? 'Pago' : 'Comprobante'}
                     </button>)}
-                    {!!line.invoiceDocuments?.length && <ProviderDocumentLinks documents={line.invoiceDocuments} kind="invoice" compact invoicePayment={line} />}
+                    {!!line.invoiceDocuments?.length && <ProviderDocumentLinks documents={line.invoiceDocuments} kind="invoice" compact invoicePayment={invoicePayment} />}
                     {!!line.otherReceiptDocuments?.length && <ProviderDocumentLinks documents={line.otherReceiptDocuments} kind="other" compact />}
                     {!!line.paymentReceiptDocuments?.length && <ProviderDocumentLinks documents={line.paymentReceiptDocuments} kind="payment" compact />}
                     {!hasDocuments && <span className="text-[10px] text-slate-400">Sin comprobantes</span>}

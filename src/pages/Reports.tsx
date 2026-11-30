@@ -14,8 +14,9 @@ import { formatIdentifier, inferLegacyIdentifiers, normalizeProviderText, provid
 import { normalizeSearchText } from '../lib/identity';
 import { PaymentModal } from './project-detail/PaymentModal';
 import type { Payment, PaymentCollection } from './project-detail/types';
-import { calculateProjectFinance, calculateProjectResult, getItemTotal, getPaymentTotal, getStandaloneBudgetItems } from '../lib/projectFinance';
-import { getReimbursedCents, isThirdPartyPayment } from '../lib/reimbursements';
+import { calculateProjectFinance, calculateProjectResult, getItemDebt, getPaymentTotal, getProjectExpenseEntries } from '../lib/projectFinance';
+import { getCompanyPaid } from '../lib/reimbursements';
+import { expensePayableEntries } from '../lib/expensePayees';
 import { assertCashPaymentLink, findCurrentPayment, samePaymentTarget } from '../lib/expenseEdits';
 import { PageHeader } from '../components/PageHeader';
 import { getPrimaryExpenseInvoice } from '../lib/invoices';
@@ -121,6 +122,13 @@ const downloadCsv = (filename: string, rows: Array<Record<string, unknown>>) => 
   URL.revokeObjectURL(url);
 };
 
+function reportPayeeLines(line: Omit<PayableLine, 'total' | 'paid' | 'debt'>): PayableLine[] {
+  return expensePayableEntries(line.item).map(({ onlyReimbursement, ...entry }) => ({
+    ...line, ...entry,
+    ...(onlyReimbursement ? { source: 'reimbursement' as const, providerCuit: '', cbu: '', invoice: undefined } : {}),
+  }));
+}
+
 const buildProjectReport = (
   project: any,
   budgetItems: any[],
@@ -128,81 +136,25 @@ const buildProjectReport = (
   providerById: Map<string, any>,
   providers: any[],
 ): ProjectReport => {
-  const standaloneBudgetItems = getStandaloneBudgetItems(project, budgetItems);
   const finance = calculateProjectFinance(project, budgetItems, areaExpenses);
   const result = calculateProjectResult(project, budgetItems, areaExpenses);
-  const payableLines: PayableLine[] = [
-    ...areaExpenses.map((item) => {
-      const total = getItemTotal(item);
-      const paid = getPaymentTotal(item);
-      const providerDetails = getProviderPaymentDetails(item, providerById, providers);
-      return {
-        id: item.id,
-        projectId: project.id,
-        projectName: project.name || 'Sin nombre',
-        projectStatus: project.status || 'Presupuesto',
-        collectionName: 'areaExpenses' as const,
-        item,
-        area: item.area || 'Sin area',
-        providerId: item.providerId,
-        providerName: item.providerName,
-        providerCuit: providerDetails.providerCuit,
-        cbu: providerDetails.cbu,
-        description: item.description,
-        total,
-        paid,
-        debt: Math.max(0, total - paid),
-        paymentDate: item.paymentDate,
-        invoice: getPrimaryExpenseInvoice(item),
-        source: 'area' as const,
-      };
-    }),
-    ...standaloneBudgetItems.map((item) => {
-      const total = getItemTotal(item);
-      const paid = getPaymentTotal(item);
-      const providerDetails = getProviderPaymentDetails(item, providerById, providers);
-      return {
-        id: item.id,
-        projectId: project.id,
-        projectName: project.name || 'Sin nombre',
-        projectStatus: project.status || 'Presupuesto',
-        collectionName: 'budgetItems' as const,
-        item,
-        area: item.area || 'Sin area',
-        providerId: item.providerId,
-        providerName: item.providerName,
-        providerCuit: providerDetails.providerCuit,
-        cbu: providerDetails.cbu,
-        description: item.description,
-        total,
-        paid,
-        debt: Math.max(0, total - paid),
-        paymentDate: item.paymentDate,
-        invoice: getPrimaryExpenseInvoice(item),
-        source: 'budget' as const,
-      };
-    }),
-  ];
-
-  for (const line of [...payableLines]) {
-    (Array.isArray(line.item.paymentHistory) ? line.item.paymentHistory : []).forEach((payment: Payment, index: number) => {
-      if (!isThirdPartyPayment(payment)) return;
-      const total = Number(payment.amount) || 0;
-      const paid = getReimbursedCents(payment) / 100;
-      payableLines.push({
-        ...line,
-        id: `${line.id}-reintegro-${payment.id || index}`,
-        providerId: payment.thirdPartyPayerId,
-        providerName: payment.thirdPartyPayerName || 'Persona sin identificar',
-        providerCuit: '', cbu: '',
-        description: `Reintegro por ${line.description || 'gasto'}`,
-        total, paid, debt: Math.max(0, total - paid),
-        paymentDate: payment.date,
-        invoice: undefined,
-        source: 'reimbursement',
-      });
+  const payableLines = getProjectExpenseEntries(project, budgetItems, areaExpenses).flatMap(({ item, collectionName, source }) => {
+    const providerDetails = getProviderPaymentDetails(item, providerById, providers);
+    return reportPayeeLines({
+      id: item.id,
+      projectId: project.id,
+      projectName: project.name || 'Sin nombre',
+      projectStatus: project.status || 'Presupuesto',
+      collectionName, item, source,
+      area: item.area || 'Sin area',
+      providerId: item.providerId,
+      providerName: item.providerName,
+      providerCuit: providerDetails.providerCuit,
+      cbu: providerDetails.cbu,
+      description: item.description,
+      invoice: getPrimaryExpenseInvoice(item),
     });
-  }
+  });
 
   return {
     id: project.id,
@@ -224,19 +176,12 @@ const buildProjectReport = (
 };
 
 const recalculateProjectTotals = (project: ProjectReport): ProjectReport => {
-  const debt = project.payableLines.reduce((acc, line) => acc + line.debt, 0);
-  const providerPaid = project.payableLines
-    .filter((line) => line.source !== 'reimbursement')
-    .reduce((acc, line) => acc + line.paid, 0);
-  const reimbursementDebt = project.payableLines
-    .filter((line) => line.source === 'reimbursement')
-    .reduce((acc, line) => acc + line.debt, 0);
-
+  const items = project.payableLines.filter(line => line.source !== 'reimbursement').map(line => line.item);
   return {
     ...project,
-    paid: Math.max(0, providerPaid - reimbursementDebt),
-    debt,
-    unpaidLines: project.payableLines.filter((line) => line.debt > 0.01).length,
+    paid: items.reduce((sum, item) => sum + getCompanyPaid(item), 0),
+    debt: items.reduce((sum, item) => sum + getItemDebt(item), 0),
+    unpaidLines: items.filter(item => getItemDebt(item) > 0.01).length,
   };
 };
 
@@ -418,55 +363,20 @@ export default function Reports() {
     setProjects((currentProjects) => currentProjects.map((project) => {
       if (selectedPaymentLine?.projectId && project.id !== selectedPaymentLine.projectId) return project;
       let didUpdateLine = false;
-      const nextPayableLines = project.payableLines.filter((line) => (
-        !(line.source === 'reimbursement' && line.item.id === itemId && line.collectionName === collectionName)
-      )).map((line) => {
-        if (line.id !== itemId || line.collectionName !== collectionName) return line;
+      const nextPayableLines = project.payableLines.flatMap(line => {
+        if (line.item.id !== itemId || line.collectionName !== collectionName) return [line];
+        if (line.source === 'reimbursement') return [];
         didUpdateLine = true;
-
-        const paid = updatedHistory.reduce((acc, payment) => acc + (Number(payment.amount) || 0), 0);
-        const debt = Math.max(0, line.total - paid);
-        const nextItem = {
-          ...line.item,
-          paymentHistory: updatedHistory,
-          paid: isFullyPaid,
-        };
-
-        return {
-          ...line,
-          item: nextItem,
-          paid,
-          debt,
-        };
+        return reportPayeeLines({ ...line, item: { ...line.item, paymentHistory: updatedHistory, paid: isFullyPaid } });
       });
-
       if (!didUpdateLine) return project;
-      const providerLine = nextPayableLines.find((line) => line.id === itemId && line.collectionName === collectionName);
-      if (providerLine) updatedHistory.forEach((payment, index) => {
-        if (!isThirdPartyPayment(payment)) return;
-        const total = Number(payment.amount) || 0;
-        const paid = getReimbursedCents(payment) / 100;
-        nextPayableLines.push({ ...providerLine,
-          id: `${itemId}-reintegro-${payment.id || index}`,
-          providerId: payment.thirdPartyPayerId, providerName: payment.thirdPartyPayerName,
-          providerCuit: '', cbu: '', description: `Reintegro por ${providerLine.description || 'gasto'}`,
-          total, paid, debt: Math.max(0, total - paid), paymentDate: payment.date,
-          invoice: undefined, source: 'reimbursement',
-        });
-      });
       return recalculateProjectTotals({ ...project, payableLines: nextPayableLines });
     }));
 
     setSelectedPaymentLine((current) => {
       if (!current || current.item?.id !== itemId || current.collectionName !== collectionName) return current;
-      const paid = current.source === 'Reintegro a tercero'
-        ? updatedHistory.filter((payment) => isThirdPartyPayment(payment)).reduce((acc, payment) => acc + getReimbursedCents(payment) / 100, 0)
-        : updatedHistory.reduce((acc, payment) => acc + (Number(payment.amount) || 0), 0);
-      const debt = Math.max(0, current.total - paid);
       return {
         ...current,
-        paid,
-        debt,
         item: {
           ...current.item,
           paymentHistory: updatedHistory,
