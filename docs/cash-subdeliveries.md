@@ -2,9 +2,9 @@
 
 Caja General tiene un permiso independiente del rol: sólo `tomas@granberta.com`, `agustin@granberta.com` y `guido@bani-vfx.com`, conservando los permisos del proyecto. Ver [Acceso a Caja General](general-cash-access.md). Los demás administradores mantienen sus cajas personales y las subentregas autorizadas; no obtienen acceso General por su rol.
 
-Cualquier integrante con permiso de Cajas y saldo disponible en su caja asignada puede hacer una entrega personal a otro integrante vigente del proyecto, aunque trabaje en otra área. Las cuentas responsables de Caja General pueden recibir devoluciones si tienen acceso administrativo vigente al proyecto. La lista se consulta en el servidor y muestra sólo nombre y correo de las personas elegibles.
+Cualquier integrante con permiso de Cajas y saldo disponible en su caja asignada puede hacer una entrega personal a otro integrante vigente del proyecto, aunque trabaje en otra área. La lista de destinatarios de estas entregas se consulta en el servidor y muestra sólo nombre y correo.
 
-En Cajas → Registrar movimiento → Transferir desde mi caja asignada, el origen siempre es la caja propia del usuario autenticado en ese proyecto. Toda entrega nueva queda pendiente de recepción, también entre cajas personales. El importe queda reservado al emisor y no se acredita al destinatario hasta que éste confirma. La confirmación no vuelve a descontar al emisor y no genera gastos ni pagos.
+En Cajas → Registrar movimiento → Entregar a otra persona del proyecto, el origen es la caja propia del usuario autenticado. Toda entrega nueva queda pendiente de recepción. El importe queda reservado al emisor y no se acredita al destinatario hasta que éste confirma. La confirmación no vuelve a descontar al emisor y no genera gastos ni pagos.
 
 En pantalla, el saldo del emisor conserva la entrega pendiente hasta la recepción: la caja aparece amarilla con **Por confirmar** y **Disponible**. La destinataria muestra **Por recibir**, sin acreditar todavía esos fondos. Al confirmar se descuenta el saldo visible del emisor y se acredita a la destinataria, desapareciendo el amarillo si no quedan pendientes. Los controles de pagos, nuevas entregas y borrados usan siempre el disponible reservado; el saldo visible no habilita gastar dos veces el importe pendiente.
 
@@ -29,9 +29,11 @@ gasto, proyecto o cuenta se restablece la preferencia del contexto nuevo. No se
 activa automáticamente el uso de efectivo, ni se cambian pagos existentes,
 montos, comprobaciones de saldo o confirmaciones de las entregas.
 
-La callable `createCashSubdelivery` consulta los destinatarios y crea tanto entregas personales como devoluciones a General. Ambas operaciones usan el mismo saldo disponible en una transacción, con importes en centavos y una clave estable para reintentos idénticos. El servidor asigna el origen y la autoría. Las devoluciones conservan la fecha elegida y la confirmación por quien recibe.
+**Devolver a Caja General** registra una devolución pendiente con el importe y la fecha, sin elegir persona. Tomás, Agustín o Guido pueden confirmar con sus cuentas habilitadas y acceso administrativo vigente al proyecto. El emisor puede cancelar mientras siga pendiente. El saldo disponible reserva el importe al registrar la devolución y la Caja General lo acredita al confirmar. La confirmación registra quién recibió el dinero. Si dos responsables confirman al mismo tiempo, sólo se acredita una vez.
 
-Publicación de destinatarios y devoluciones: primero `manageProviderFinance` y `createCashSubdelivery`, después la web y finalmente las reglas de Firestore, que cierran la creación directa de devoluciones. Las pestañas abiertas tienen que actualizarse para usar el flujo respaldado por el servidor.
+La callable `createCashSubdelivery` lista destinatarios de entregas personales, crea ambos movimientos y confirma devoluciones mediante `action: confirmReturn`. Las operaciones comparten el saldo disponible, una transacción y una clave estable para reintentos. El servidor asigna el origen y la autoría. Las devoluciones históricas pendientes se pueden confirmar con el mismo flujo.
+
+Publicar `createCashSubdelivery` antes de la web. La devolución sin destinatario usa las reglas vigentes.
 
 El entrypoint selecciona un worker mínimo para esta callable a través de `FUNCTION_TARGET`. La detección del manifiesto y los demás endpoints conservan el mapa original. Una prueba HTTP aislada verifica arranque y rechazo de solicitudes anónimas sin consultar ni modificar cajas.
 
@@ -43,4 +45,4 @@ El borrado permitido guarda el documento completo y saldos anterior/posterior en
 
 Pruebas: `tests/cashSubdeliveryRules.emulator.mjs`, `functions/cashSubdelivery.test.js`, suite financiera existente y tests de cajas. La nueva operación no cambia reglas de lectura de usuarios ni constituye una auditoría de toda la app. No se ejecutan movimientos reales para probar en producción.
 
-Las pruebas verifican entrega entre áreas, selección de responsables General, exclusión de cuentas ajenas o pendientes de alta, saldo concurrente entre entrega y devolución, recepción por la persona designada, reintentos, y bloqueo de creación directa y alteraciones del historial.
+Las pruebas verifican entrega entre áreas, exclusión de cuentas ajenas o pendientes de alta, saldo concurrente entre entrega y devolución, confirmación personal por el destinatario, devolución sin destinatario, recepción por un solo responsable de Caja General y rechazo de confirmaciones directas o duplicadas.

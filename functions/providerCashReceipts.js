@@ -6,6 +6,13 @@ const { assertProviderPortalAllowed } = require('./providerAdministrativeRecords
 const { companySigningAuthority } = require('./providerRepresentation');
 const { id, email, text, hash, list, dateKey } = require('./providerPortalModel');
 const fail = (message, code = 'failed-precondition') => { throw new HttpsError(code, message); };
+async function assertCashReceiptCanChange(db, tx, scope) {
+  const receipts = await tx.get(db.collection('providerCashReceipts').where('paymentKey', '==', hash(scope)).limit(31));
+  if (receipts.size > 30 || receipts.docs.some(doc => {
+    const receipt = doc.data();
+    return receipt.proof?.complete || !['cancelled', 'replaced'].includes(receipt.status);
+  })) fail('Este pago tiene un recibo vigente o firmado. Pedile a Administración que lo revise.');
+}
 const cents = value => {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1e10 || Math.abs(value * 100 - Math.round(value * 100)) > .0001) fail('Revisá los importes: usá hasta dos decimales.');
   return Math.round(value * 100);
@@ -209,4 +216,4 @@ function createCashReceiptService({ db, sign, timestamp, clock = () => new Date(
     },
   };
 }
-module.exports = { createCashReceiptService, cashParts, cashPayment };
+module.exports = { createCashReceiptService, cashParts, cashPayment, assertCashReceiptCanChange };

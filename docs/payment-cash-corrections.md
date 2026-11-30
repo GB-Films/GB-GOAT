@@ -18,27 +18,24 @@ Las reglas del flujo administrativo exigen auditoría nueva y coherencia entre e
 pago y el movimiento posterior. El cambio de origen requiere el alta, la actualización
 o la eliminación del movimiento correspondiente.
 
-Un colaborador con permiso de edición sobre el gasto de Áreas puede marcar «Usar mi
-caja del proyecto» cuando edita un pago propio registrado sin caja. La opción se
-muestra si tiene caja asignada. El servidor verifica autoría, permisos, versión y
-saldo disponible. Registra un único egreso con auditoría y conserva el ID del pago
-y el comprobante. Los pagos de terceros, los pagos compartidos y los pagos con caja
-ya vinculada quedan fuera de este cambio de origen.
+Un colaborador con permiso de edición sobre el gasto de Áreas puede elegir «Mi caja
+del proyecto» o «Sin caja» al editar un pago propio. El servidor verifica autoría,
+permisos, versión y saldo disponible. Agregar o quitar la caja ajusta un único
+egreso, conserva el ID del pago y su comprobante, y registra el cambio en auditoría.
+Los recibos vigentes o firmados requieren revisión para cambiar los datos del recibo
+o quitar la caja. Los pagos compartidos y de terceros conservan su circuito.
 
 ## Verificación y publicación
 
 - `npm test`, `npm run lint` y `npm run build`.
 - `npm run test:rules`: transiciones sin caja → asignada → general → sin caja →
   asignada, en Presu Ppal y Áreas; rechazos de correcciones incompletas y de colaboradores.
-- `npm run test:provider-finance` cubre la asignación desde Áreas con datos ficticios,
+- `npm run test:provider-finance` cubre la asignación y el retiro de caja desde Áreas con datos ficticios,
   incluidos los rechazos, los reintentos y el uso concurrente del saldo.
 
-Para activar este flujo se deben publicar las reglas de Firestore y la interfaz.
-Publicar primero las reglas mantiene compatible la interfaz anterior; publicar
-sólo la interfaz haría que las reglas anteriores rechazaran los cambios de caja.
-Para la asignación por colaboradores, publicar primero `manageProviderFinance` y
-después la interfaz. Esta asignación usa las reglas actuales y no requiere migración
-de datos ni cambios en Storage.
+Para habilitar las correcciones de colaboradores, publicar primero
+`manageProviderFinance` y después la interfaz. Se usan las reglas actuales de
+Firestore y Storage.
 
 ## Anulación de un pago propio
 
@@ -54,4 +51,4 @@ pagos ni movimientos vinculados, Administración puede retirarla con la baja
 auditada existente. `npm run test:provider-finance` cubre este recorrido.
 
 Publicar primero `manageProviderFinance` y después la interfaz para habilitar
-«Anular mi pago».
+«Eliminar mi pago».

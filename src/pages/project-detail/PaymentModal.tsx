@@ -265,7 +265,8 @@ export function PaymentModal({
   const updateExistingPayment = async (event: FormEvent<HTMLFormElement>, paymentIndex: number) => {
     event.preventDefault();
     const currentPayment = paymentHistory[paymentIndex] as Payment | undefined;
-    if (!projectId || !currentPayment || savingOwnPayment || !(canEditExistingPayments || canCorrectOwnPayments) || !canEditPaymentRecord?.(currentPayment, paymentIndex)) return;
+    if (!projectId || !currentPayment || savingOwnPayment || cancellingOwnPayment
+      || !(canEditExistingPayments || canCorrectOwnPayments) || !canEditPaymentRecord?.(currentPayment, paymentIndex)) return;
     const originalPayment = openedPayment.current;
     if (!originalPayment || originalPayment.id !== currentPayment.id
       || originalPayment.correctionVersion !== currentPayment.correctionVersion
@@ -281,7 +282,8 @@ export function PaymentModal({
     const nextDetail = String(formData.get('editDetail') || '');
     const cashChoice = String(formData.get('editCashBoxId') || 'keep');
     const correctingOwnPayment = !canEditExistingPayments && canCorrectOwnPayments;
-    const assignPersonalCash = correctingOwnPayment && formData.get('editAssignPersonalCash') === 'on';
+    const assignPersonalCash = correctingOwnPayment && cashChoice === 'personal';
+    const removePersonalCash = correctingOwnPayment && cashChoice === 'none' && Boolean(currentPayment.cashMovementId);
     const nextCashBox = cashBoxOptions.find((option) => option.id === cashChoice);
     if (cashChoice !== 'keep' && cashChoice !== 'none' && !nextCashBox) return;
     if (isThirdPartyPayment(currentPayment) && cashChoice !== 'keep') return;
@@ -349,18 +351,20 @@ export function PaymentModal({
         receipt: nextReceipt,
       };
       if (correctingOwnPayment) {
-        const input = { action: assignPersonalCash ? 'assignOwnPaymentCash' : 'correctOwnPayment', projectId, collectionName, itemId: item.id,
+        const action = assignPersonalCash ? 'assignOwnPaymentCash' : removePersonalCash ? 'removeOwnPaymentCash' : 'correctOwnPayment';
+        const input = { action, projectId, collectionName, itemId: item.id,
           paymentId: originalPayment.id, ...(originalPayment.correctionVersion ? { expectedVersion: originalPayment.correctionVersion }
             : { expected: paymentCorrectionSnapshot(originalPayment) }),
           amount: nextAmount, date: nextDate, detail: nextDetail, ...(editReceipt && nextReceipt ? { receipt: nextReceipt } : {}) };
         const key = JSON.stringify(input);
         if (ownCorrectionAttempt.current?.key !== key) ownCorrectionAttempt.current = { key, id: crypto.randomUUID() };
         const result = await providerFinanceRequest({ ...input, attemptId: ownCorrectionAttempt.current.id }) as {
-          paymentHistory: Payment[]; paid: boolean; cashMovement?: CashMovement;
+          paymentHistory: Payment[]; paid: boolean; cashMovement?: CashMovement; removedCashMovementId?: string; repeated: boolean;
         };
         onPaymentStateChange(item.id, collectionName, result.paymentHistory, result.paid);
         if (result.cashMovement) onCashMovementCreated?.(result.cashMovement);
-        else if (currentPayment.cashMovementId) onCashMovementUpdated?.(currentPayment.cashMovementId, { amount: nextAmount, date: nextDate, notes: nextDetail });
+        else if (result.removedCashMovementId) onCashMovementDeleted?.(result.removedCashMovementId);
+        else if (currentPayment.cashMovementId && !result.repeated) onCashMovementUpdated?.(currentPayment.cashMovementId, { amount: nextAmount, date: nextDate, notes: nextDetail });
         setEditingPaymentIndex(null); setEditReceipt(null);
         return;
       }
@@ -1122,14 +1126,15 @@ export function PaymentModal({
                   const cashOwner = payment.paidByName || payment.paidByEmail || payment.createdByName || payment.createdByEmail || '';
                   const wasPaidWithCashBox = payment.method === 'caja_efectivo';
                   const isExternal = isThirdPartyPayment(payment);
-                  const canAssignPersonalCash = !canEditExistingPayments && canCorrectOwnPayments && ownCashBox
-                    && (!payment.method || payment.method === 'otro') && !payment.cashAccount && !payment.cashMovementId
-                    && !payment.thirdPartyPayerId && !payment.thirdPartyPayerName && !payment.reimbursements?.length && !(Number(payment.reimbursedAmount) > 0)
-                    && (!payment.paidByEmail || payment.paidByEmail.trim().toLowerCase() === currentUserEmail);
                   const editable = canEditPaymentRecord?.(payment, idx);
-                  const canCancelOwn = editable && !canEditExistingPayments && canCorrectOwnPayments && payment.correctionVersion
+                  const simpleOwnPayment = editable && !canEditExistingPayments && canCorrectOwnPayments
                     && !isExternal && !payment.thirdPartyPayerId && !payment.thirdPartyPayerName
-                    && !payment.reimbursements?.length && !Number(payment.reimbursedAmount) && payment.cashAccount !== 'general';
+                    && !payment.reimbursements?.length && !Number(payment.reimbursedAmount) && payment.cashAccount !== 'general'
+                    && (!payment.paidByEmail || payment.paidByEmail.trim().toLowerCase() === currentUserEmail);
+                  const canCancelOwn = simpleOwnPayment && Boolean(payment.correctionVersion);
+                  const hasOwnPaymentCash = Boolean(wasPaidWithCashBox && payment.cashMovementId && simpleOwnPayment);
+                  const canAssignPersonalCash = simpleOwnPayment && ownCashBox && (!payment.method || payment.method === 'otro')
+                    && !payment.cashAccount && !payment.cashMovementId;
                   const reimbursementBalance = getReimbursementBalanceCents(payment) / 100;
                   const editableMaxAmount = Math.max(0, (toMoneyCents(item.total) - (totalPaidCents - toMoneyCents(payment.amount))) / 100);
                   return (
@@ -1173,13 +1178,17 @@ export function PaymentModal({
                             <span className="mt-1 block text-[11px] font-normal text-slate-500">Cambiar o quitar la caja conserva el pago y corrige el movimiento de efectivo.</span>
                           </label>
                         )}
-                        {canAssignPersonalCash && (
-                          <label className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
-                            <input type="checkbox" name="editAssignPersonalCash" disabled={savingOwnPayment} className="mt-0.5 accent-amber-700" />
-                            <span>
-                              <span className="block font-bold">Usar mi caja del proyecto</span>
-                              Saldo disponible {ownCashBox.balance.toLocaleString('es-AR', { style: 'currency', currency: 'ARS' })}. Al guardar se descontará el importe de este pago.
-                            </span>
+                        {(canAssignPersonalCash || hasOwnPaymentCash) && (
+                          <label className="block text-xs font-bold text-slate-700">
+                            Caja del pago
+                            <select name="editCashBoxId" defaultValue={hasOwnPaymentCash ? 'keep' : 'none'} disabled={savingOwnPayment}
+                              className="mt-1 w-full rounded border border-slate-200 bg-white px-3 py-2 text-xs">
+                              <option value="none">Sin caja · pagado por otro medio</option>
+                              {hasOwnPaymentCash
+                                ? <option value="keep">Mi caja del proyecto</option>
+                                : <option value="personal">Mi caja del proyecto · ${ownCashBox?.balance.toLocaleString('es-AR')} disponible</option>}
+                            </select>
+                            <span className="mt-1 block text-[11px] font-normal text-slate-500">Al guardar, GOAT ajusta el saldo de tu caja y conserva el pago.</span>
                           </label>
                         )}
                         <label className="flex items-center justify-between gap-2 px-3 py-2 bg-white border border-dashed border-slate-200 rounded text-[10px] font-bold uppercase tracking-widest text-slate-400 cursor-pointer hover:text-slate-900 hover:border-slate-900">
@@ -1285,7 +1294,7 @@ export function PaymentModal({
                               {isDeletingPayment === idx || cancellingOwnPayment === payment.id ? (
                                 'Anulando…'
                               ) : (
-                                <><Trash2 className="w-3 h-3 mr-1" /> {canCancelOwn ? 'Anular mi pago' : 'Eliminar pago'}</>
+                                <><Trash2 className="w-3 h-3 mr-1" /> {canCancelOwn ? 'Eliminar mi pago' : 'Eliminar pago'}</>
                               )}
                             </button>
                           )}

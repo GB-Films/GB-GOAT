@@ -82,6 +82,13 @@ export const calculateCashBalances = (movements: any[]): Map<string, number> => 
 export const isPendingCashReceipt = (movement: { type: string; status?: string }) =>
   (movement.type === 'entrega' || movement.type === 'transferencia') && movement.status === 'pending';
 
+export function canConfirmGeneralCashReturn(movement: { type: string; status?: string; fromUserEmail?: string },
+  actorEmail: string, isProjectAdmin: boolean) {
+  const sender = movement.fromUserEmail?.trim().toLowerCase();
+  return isProjectAdmin && canAccessGeneralCash(actorEmail) && movement.type === 'devolucion'
+    && movement.status === 'pending' && Boolean(sender && sender !== actorEmail.trim().toLowerCase());
+}
+
 export type CashBoxSummary = { balance: number; available: number; pendingOutgoing: number; pendingIncoming: number };
 
 // The displayed balance moves on receipt. Spending checks keep using the

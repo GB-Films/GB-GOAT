@@ -4,6 +4,7 @@ const { projectFinanceAccess } = require('./projectFinanceAccess');
 const { canEditAreaExpense } = require('./projectReadScope');
 const { isInternalBudgetEstimate } = require('./internalBudgetEstimate');
 const { paymentCorrectionSnapshot } = require('./paymentCorrectionSnapshot');
+const { assertCashReceiptCanChange } = require('./providerCashReceipts');
 const { scopedFiles, wire } = require('./projectScopedReads');
 
 const fail = (message, code = 'failed-precondition') => { throw new HttpsError(code, message); };
@@ -64,14 +65,10 @@ function createOwnPaymentCancellation({ db, timestamp }) {
         fail('El historial de pagos necesita revisión antes de anular este pago.');
       }
 
-      const [cash, receipts] = await Promise.all([
+      const [cash] = await Promise.all([
         tx.get(root.collection('cashMovements').where('itemId', '==', itemId).limit(501)),
-        tx.get(db.collection('providerCashReceipts').where('paymentKey', '==', hash(scope)).limit(31)),
+        assertCashReceiptCanChange(db, tx, scope),
       ]);
-      if (receipts.size > 30 || receipts.docs.some(doc => {
-        const receipt = doc.data();
-        return receipt.proof?.complete || !['cancelled', 'replaced'].includes(receipt.status);
-      })) fail('Este pago tiene un recibo vigente o firmado. Pedile a Administración que lo revise.');
 
       const movements = cash.docs.filter(doc => {
         const row = doc.data();
@@ -82,8 +79,9 @@ function createOwnPaymentCancellation({ db, timestamp }) {
       const movementDoc = movements[0];
       const movement = movementDoc?.data();
       const hasSamePersonalMovement = validId(cashRef) && movements.length === 1 && movementDoc.id === cashRef
-        && payment.method === 'caja_efectivo' && payment.cashAccount === 'personal'
-        && movement.type === 'pago' && movement.cashAccount === 'personal' && movement.fromUserEmail === actor.email
+        && payment.method === 'caja_efectivo' && (payment.cashAccount || 'personal') === 'personal'
+        && movement.type === 'pago' && (movement.cashAccount || 'personal') === 'personal'
+        && email(movement.fromUserEmail) === actor.email && email(payment.paidByEmail) === actor.email
         && movement.collectionName === collectionName && movement.paymentId === paymentId && typeof movement.amount === 'number'
         && cents(movement.amount) === cents(payment.amount) && !movement.sharedRecordId && !movement.subdelivery
         && (!movement.status || movement.status === 'confirmed');

@@ -186,7 +186,7 @@ function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, buc
       const records = await db.collection(`projects/${projectId}/cashMovements`).where('collectionName', '==', input.collectionName).get();
       return { hasLinkedCash: records.docs.some(row => ['pago', 'reintegro'].includes(row.data().type) && items.has(row.data().itemId)) };
     }
-    if (['correctOwnPayment', 'assignOwnPaymentCash'].includes(input.action)) {
+    if (['correctOwnPayment', 'assignOwnPaymentCash', 'removeOwnPaymentCash'].includes(input.action)) {
       if (request.auth.token.email_verified !== true) throw new HttpsError('permission-denied', 'Verificá tu correo.');
       return createOwnPaymentCorrection({ db, timestamp, verifyPaymentReceipt })(actor, input);
     }

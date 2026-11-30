@@ -31,19 +31,19 @@ test('a collaborator with assigned cash can make personal handovers and returns 
   assert.deepEqual(cashMovementOptions({ hasAssignedCashBox: true, canDeliver: false, canTransfer: true, canReturn: true }).map(row => row.kind), ['transferencia', 'devolucion']);
   assert.deepEqual(cashMovementOptions({ hasAssignedCashBox: false, canDeliver: false, canTransfer: false, canReturn: false }), []);
 });
-test('return shows the three General recipients, and distinguishes a loading list from an unavailable one', () => {
+test('a General return can be registered without choosing a person; a personal delivery needs a recipient', () => {
   const options = ['Tomás', 'Agustín', 'Guido'].map((displayName, index) => ({ displayName, email: `recipient-${index}@example.test` }));
   const props = { kind: 'devolucion' as const, onKindChange() {}, onClose() {}, canDeliver: false, canTransfer: true, canReturn: true,
-    recipients: options, recipientEmail: options[0].email, onRecipientChange() {}, availableBalance: 64100,
+    recipients: [], recipientEmail: '', onRecipientChange() {}, availableBalance: 64100,
     ownName: 'Productor ficticio', defaultDate: '2026-11-25', busy: false, onSubmit() {} };
   const populated = renderToStaticMarkup(createElement(CashMovementDialog, props));
-  assert.match(populated, /Responsable de Caja General/);
+  assert.doesNotMatch(populated, /name="toUserEmail"|type="submit" disabled/);
   for (const person of options) assert.match(populated, new RegExp(person.displayName));
   assert.match(populated, /El importe queda reservado/);
-  const loading = renderToStaticMarkup(createElement(CashMovementDialog, { ...props, recipients: [], recipientEmail: '', recipientsLoading: true }));
+  const loading = renderToStaticMarkup(createElement(CashMovementDialog, { ...props, kind: 'transferencia', recipientsLoading: true }));
   assert.match(loading, /Buscando destinatarios/);
   assert.match(loading, /type="submit" disabled/);
-  const failed = renderToStaticMarkup(createElement(CashMovementDialog, { ...props, recipients: [], recipientEmail: '', recipientsError: 'Probá de nuevo.' }));
+  const failed = renderToStaticMarkup(createElement(CashMovementDialog, { ...props, kind: 'transferencia', recipientsError: 'Probá de nuevo.' }));
   assert.match(failed, /role="alert"[^>]*>Probá de nuevo/);
 });
 test('movement creation and its selector share the assigned-cash-first order, with General still selectable', () => {
@@ -55,7 +55,7 @@ test('movement creation and its selector share the assigned-cash-first order, wi
   const select = html.match(/<select[^>]*id="cash-movement-kind"[\s\S]*?<\/select>/)![0];
   assert.match(select, /<option value="transferencia" selected="">/);
   assert(select.indexOf('value="transferencia"') < select.indexOf('value="entrega"'));
-  assert.match(select, /Transferir desde mi caja asignada \(saldo \$1\.750,5\)/);
+  assert.match(select, /Entregar a otra persona del proyecto \(saldo \$1\.750,5\)/);
   assert.match(html, /max="20"/, 'displaying the ledger balance preserves the lower available transfer limit');
 });
 function paymentHtml(actorEmail = email) {
