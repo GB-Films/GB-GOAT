@@ -27,7 +27,7 @@ function createOwnPaymentCancellation({ db, timestamp }) {
     const expenseRef = root.collection(collectionName).doc(itemId);
     const auditRef = root.collection('activityLog').doc(`own-payment-cancelled-${attemptId}`);
     const fingerprint = hash({ actor, scope, expectedVersion });
-    return db.runTransaction(async tx => {
+    const cancelPayment = () => db.runTransaction(async tx => {
       const access = await projectFinanceAccess({ db, transaction: tx, actor, projectId });
       const [expenseSnap, priorAudit] = await Promise.all([tx.get(expenseRef), tx.get(auditRef)]);
       const expense = expenseSnap.data();
@@ -107,6 +107,13 @@ function createOwnPaymentCancellation({ db, timestamp }) {
         deletedByRole: access.collaborator?.role || access.user?.role || '', createdAt: now });
       return response(remaining, paid, cashRef || '');
     });
+    try {
+      return await cancelPayment();
+    } catch (error) {
+      if (error?.code !== 3 || !/transaction is invalid or closed/i.test(error.details || error.message)) throw error;
+      // A fresh transaction uses the same audit key and rechecks the current payment.
+      return cancelPayment();
+    }
   };
 }
 
