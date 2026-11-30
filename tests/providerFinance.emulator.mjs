@@ -224,7 +224,11 @@ try {
   await assert.rejects(scopedEditor({ action: 'download', id: 'scope-payment', projectId: 'document-scope', collectionName: 'areaExpenses', itemId: 'row' }), /acceso/);
   const { testOwnPaymentCorrections } = await import('./ownPaymentCorrection.flow.mjs');
   const { paymentCorrectionSnapshot } = require('../functions/paymentCorrectionSnapshot');
-  await testOwnPaymentCorrections({ db, call, snapshot: paymentCorrectionSnapshot });
+  const { hash } = require('../functions/providerPortalModel');
+  await testOwnPaymentCorrections({ db, call, snapshot: paymentCorrectionSnapshot, hash });
+  const { testOwnPaymentCancellation } = await import('./ownPaymentCancellation.flow.mjs');
+  const { availablePersonalCents } = require('../functions/cashSubdelivery');
+  await testOwnPaymentCancellation({ db, call, adminRequest: request, snapshot: paymentCorrectionSnapshot, hash, availablePersonalCents });
   const { testExpenseInvoiceControls } = await import('./expenseInvoiceControls.flow.mjs');
   await testExpenseInvoiceControls({ db, env, call });
   const { testDeleteUnpaidAreaExpense } = await import('./deleteUnpaidAreaExpense.flow.mjs');

@@ -43,7 +43,7 @@ function Example() {
         renderActions={m => m.status === 'pending' ? <button onClick={() => setNotice('Esta es una muestra: no se confirmó ninguna recepción real.')} className="rounded-md bg-amber-950 px-3 py-2 text-xs font-semibold text-white">Confirmar recepción</button> : null} />
     </section>
     {notice && <p role="status" className="rounded-lg bg-blue-50 p-3 text-sm text-blue-800">{notice}</p>}
-    {kind && <CashMovementDialog kind={kind} onKindChange={setKind} onClose={() => setKind(null)} canDeliver={admin} canTransfer={admin} canReturn
+    {kind && <CashMovementDialog kind={kind} onKindChange={setKind} onClose={() => setKind(null)} canDeliver={admin} canTransfer canReturn
       recipients={people} recipientEmail={recipient} onRecipientChange={setRecipient} availableBalance={balances.get(people[0].email) || 0}
       ownName={people[0].displayName} defaultDate="2026-10-27" busy={false}
       onSubmit={event => { event.preventDefault(); setKind(null); setNotice('Vista de ejemplo: no se registró ningún movimiento.'); }} />}

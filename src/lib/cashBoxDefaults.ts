@@ -3,7 +3,7 @@ import type { PaymentCashBoxOption } from './cashBoxes';
 export type CashMovementKind = 'entrega' | 'transferencia' | 'devolucion';
 type MovementAccess = { hasAssignedCashBox: boolean; canDeliver: boolean; canTransfer: boolean; canReturn: boolean };
 export function cashMovementOptions(access: MovementAccess) {
-  const own = { kind: 'transferencia' as const, label: 'Transferir desde mi caja asignada' };
+  const own = { kind: 'transferencia' as const, label: 'Entregar a otra persona del proyecto' };
   const general = { kind: 'entrega' as const, label: 'Entregar desde Caja General' };
   const options: { kind: CashMovementKind; label: string }[] = [];
   if (access.hasAssignedCashBox && access.canTransfer) options.push(own);

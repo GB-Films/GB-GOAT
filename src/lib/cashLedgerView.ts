@@ -55,7 +55,8 @@ export function cashLedgerEntry(movement: CashMovement, account: string, budgetI
   const counterparty: { name: string; email?: string } = movement.type === 'entrega'
     ? general ? person(movement.toUserName, movement.toUserEmail) : { name: 'Caja General', email: movement.createdByName || movement.createdByEmail }
     : movement.type === 'devolucion'
-      ? general ? person(movement.fromUserName, movement.fromUserEmail) : { name: 'Caja General', email: movement.toUserName || movement.toUserEmail }
+      ? general ? person(movement.fromUserName, movement.fromUserEmail)
+        : { name: 'Caja General', email: movement.confirmedByName || movement.confirmedByEmail || movement.toUserName || movement.toUserEmail }
       : movement.type === 'transferencia'
         ? incoming ? person(movement.fromUserName, movement.fromUserEmail) : person(movement.toUserName, movement.toUserEmail)
         : movement.type === 'reintegro'

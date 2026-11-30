@@ -23,7 +23,7 @@ import { SharedProviderFileButton } from '../../components/SharedProviderFileBut
 import { providerFinanceRequest } from '../../lib/providerFinance';
 import { paymentCorrectionSnapshot } from '../../lib/ownPaymentCorrection';
 import { assertReimbursementAmount, assertReimbursementCashLink, getReimbursementBalanceCents, getReimbursedCents, isThirdPartyPayment } from '../../lib/reimbursements';
-import type { Payment, PaymentCollection } from './types';
+import type { CashMovement, Payment, PaymentCollection } from './types';
 import { SearchableSelect } from '../../components/SearchableSelect';
 import { CashPaymentReceiptButton } from '../../components/CashPaymentReceiptButton';
 
@@ -132,6 +132,7 @@ export function PaymentModal({
   onCashMovementDeleted,
 }: PaymentModalProps) {
   const cashBoxOptions = useMemo(() => prioritizeAssignedCashBox(rawCashBoxOptions.filter(option => option.account !== 'general' || canAccessGeneralCash(currentUserEmail)), currentUserEmail), [rawCashBoxOptions, currentUserEmail]);
+  const ownCashBox = cashBoxOptions.find(option => option.account === 'personal' && option.ownerEmail === currentUserEmail);
   const cashBoxChoiceContext = JSON.stringify([projectId, item?.__paymentCollection || paymentType, item?.id, currentUserEmail, isOpen]);
   const [cashBoxChoice, setCashBoxChoice] = useState<{ context: string; id: string } | null>(null);
   const selectedCashBoxId = resolvePaymentCashBoxChoice(cashBoxOptions, currentUserEmail,
@@ -140,6 +141,7 @@ export function PaymentModal({
   const [selectedReceipt, setSelectedReceipt] = useState<File | null>(null);
   const [receiptPreviewUrl, setReceiptPreviewUrl] = useState('');
   const ownCorrectionAttempt = useRef<{ key: string; id: string } | null>(null);
+  const ownCancellationAttempt = useRef<{ key: string; id: string } | null>(null);
   const openedPayment = useRef<Payment | null>(null);
   const ownCorrectionUpload = useRef<{ file: File; paymentId: string; receipt: Payment['receipt'] } | null>(null);
   const scopedRegistration = useRef<{ key: string; id: string; date: Date; file: File | null; uploaded: boolean } | null>(null);
@@ -148,6 +150,10 @@ export function PaymentModal({
   const [editingPaymentIndex, setEditingPaymentIndex] = useState<number | null>(null);
   const [editPaymentDateInput, setEditPaymentDateInput] = useState(() => toDateInputValue());
   const [editReceipt, setEditReceipt] = useState<File | null>(null);
+  const [savingOwnPayment, setSavingOwnPayment] = useState(false);
+  const [ownPaymentError, setOwnPaymentError] = useState('');
+  const [cancellingOwnPayment, setCancellingOwnPayment] = useState('');
+  const [ownCancellationError, setOwnCancellationError] = useState<{ paymentId: string; message: string } | null>(null);
   const [amountInput, setAmountInput] = useState('');
   const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
   const [paymentError, setPaymentError] = useState('');
@@ -165,6 +171,8 @@ export function PaymentModal({
     openedPayment.current = null;
     setEditPaymentDateInput(toDateInputValue());
     setEditReceipt(null);
+    setOwnPaymentError('');
+    setOwnCancellationError(null);
     setAmountInput('');
     setIsSubmittingPayment(false);
     setPaymentError('');
@@ -227,10 +235,38 @@ export function PaymentModal({
   const balance = (toMoneyCents(item.total) - totalPaidCents) / 100;
   const collectionName: PaymentCollection = item.__paymentCollection || paymentType;
 
+  const cancelOwnPayment = async (payment: Payment, index: number) => {
+    if (!projectId || collectionName !== 'areaExpenses' || !payment.correctionVersion || !canCorrectOwnPayments
+      || !canEditPaymentRecord?.(payment, index) || isSubmittingPayment || cancellingOwnPayment || editingPaymentIndex !== null) return;
+    const location = [item.area, item.subcategory].filter(Boolean).join(' / ');
+    const amount = payment.amount.toLocaleString('es-AR', { style: 'currency', currency: 'ARS' });
+    const cashNotice = payment.cashMovementId ? '\nEl importe volverá al saldo de tu caja del proyecto.' : '';
+    if (!window.confirm(`¿Anular tu pago de ${amount} del ${formatDate(payment.date)}?\n${location}\n${item.description || item.providerName || ''}${cashNotice}`)) return;
+
+    const input = { action: 'cancelOwnPayment', projectId, collectionName, itemId: item.id, paymentId: payment.id,
+      expectedVersion: payment.correctionVersion };
+    const key = JSON.stringify(input);
+    if (ownCancellationAttempt.current?.key !== key) ownCancellationAttempt.current = { key, id: crypto.randomUUID() };
+    setCancellingOwnPayment(payment.id);
+    setOwnCancellationError(null);
+    try {
+      const result = await providerFinanceRequest({ ...input, attemptId: ownCancellationAttempt.current.id }) as {
+        paymentHistory: Payment[]; paid: boolean; cashMovementId: string;
+      };
+      if (result.cashMovementId) onCashMovementDeleted?.(result.cashMovementId);
+      onPaymentStateChange(item.id, collectionName, result.paymentHistory, result.paid);
+    } catch (error: any) {
+      setOwnCancellationError({ paymentId: payment.id, message: error?.message || 'No pudimos confirmar la anulación. Volvé a intentar.' });
+    } finally {
+      setCancellingOwnPayment('');
+    }
+  };
+
   const updateExistingPayment = async (event: FormEvent<HTMLFormElement>, paymentIndex: number) => {
     event.preventDefault();
     const currentPayment = paymentHistory[paymentIndex] as Payment | undefined;
-    if (!projectId || !currentPayment || !(canEditExistingPayments || canCorrectOwnPayments) || !canEditPaymentRecord?.(currentPayment, paymentIndex)) return;
+    if (!projectId || !currentPayment || savingOwnPayment || cancellingOwnPayment
+      || !(canEditExistingPayments || canCorrectOwnPayments) || !canEditPaymentRecord?.(currentPayment, paymentIndex)) return;
     const originalPayment = openedPayment.current;
     if (!originalPayment || originalPayment.id !== currentPayment.id
       || originalPayment.correctionVersion !== currentPayment.correctionVersion
@@ -245,6 +281,9 @@ export function PaymentModal({
     const nextDate = formData.get('editPaymentDate') as string;
     const nextDetail = String(formData.get('editDetail') || '');
     const cashChoice = String(formData.get('editCashBoxId') || 'keep');
+    const correctingOwnPayment = !canEditExistingPayments && canCorrectOwnPayments;
+    const assignPersonalCash = correctingOwnPayment && cashChoice === 'personal';
+    const removePersonalCash = correctingOwnPayment && cashChoice === 'none' && Boolean(currentPayment.cashMovementId);
     const nextCashBox = cashBoxOptions.find((option) => option.id === cashChoice);
     if (cashChoice !== 'keep' && cashChoice !== 'none' && !nextCashBox) return;
     if (isThirdPartyPayment(currentPayment) && cashChoice !== 'keep') return;
@@ -261,6 +300,10 @@ export function PaymentModal({
     }
 
     let nextReceipt = currentPayment.receipt || null;
+    if (correctingOwnPayment) {
+      setSavingOwnPayment(true);
+      setOwnPaymentError('');
+    }
 
     try {
       if (editReceipt) {
@@ -307,16 +350,21 @@ export function PaymentModal({
         type: nextAmount >= (Number(item.total) || 0) - 0.01 ? 'total' : 'partial',
         receipt: nextReceipt,
       };
-      if (!canEditExistingPayments && canCorrectOwnPayments) {
-        const input = { action: 'correctOwnPayment', projectId, collectionName, itemId: item.id,
+      if (correctingOwnPayment) {
+        const action = assignPersonalCash ? 'assignOwnPaymentCash' : removePersonalCash ? 'removeOwnPaymentCash' : 'correctOwnPayment';
+        const input = { action, projectId, collectionName, itemId: item.id,
           paymentId: originalPayment.id, ...(originalPayment.correctionVersion ? { expectedVersion: originalPayment.correctionVersion }
             : { expected: paymentCorrectionSnapshot(originalPayment) }),
           amount: nextAmount, date: nextDate, detail: nextDetail, ...(editReceipt && nextReceipt ? { receipt: nextReceipt } : {}) };
         const key = JSON.stringify(input);
         if (ownCorrectionAttempt.current?.key !== key) ownCorrectionAttempt.current = { key, id: crypto.randomUUID() };
-        const result = await providerFinanceRequest({ ...input, attemptId: ownCorrectionAttempt.current.id }) as { paymentHistory: Payment[]; paid: boolean };
+        const result = await providerFinanceRequest({ ...input, attemptId: ownCorrectionAttempt.current.id }) as {
+          paymentHistory: Payment[]; paid: boolean; cashMovement?: CashMovement; removedCashMovementId?: string; repeated: boolean;
+        };
         onPaymentStateChange(item.id, collectionName, result.paymentHistory, result.paid);
-        if (currentPayment.cashMovementId) onCashMovementUpdated?.(currentPayment.cashMovementId, { amount: nextAmount, date: nextDate, notes: nextDetail });
+        if (result.cashMovement) onCashMovementCreated?.(result.cashMovement);
+        else if (result.removedCashMovementId) onCashMovementDeleted?.(result.removedCashMovementId);
+        else if (currentPayment.cashMovementId && !result.repeated) onCashMovementUpdated?.(currentPayment.cashMovementId, { amount: nextAmount, date: nextDate, notes: nextDetail });
         setEditingPaymentIndex(null); setEditReceipt(null);
         return;
       }
@@ -461,7 +509,7 @@ export function PaymentModal({
       setEditReceipt(null);
     } catch (error: any) {
       console.error('Error editing payment:', error);
-      if (!canEditExistingPayments && canCorrectOwnPayments) { alert(error?.message || 'No se pudo actualizar el pago.'); return; }
+      if (correctingOwnPayment) { setOwnPaymentError(error?.message || 'No se pudo actualizar el pago.'); return; }
       if (editReceipt && nextReceipt?.path && nextReceipt.path !== currentPayment.receipt?.path) {
         deleteObject(ref(storage, nextReceipt.path)).catch(() => {});
       }
@@ -479,6 +527,8 @@ export function PaymentModal({
       }
       handleFirestoreError(error, 'update', `projects/${projectId}/${collectionName}/${item.id}`);
       alert('No se pudo actualizar el pago.');
+    } finally {
+      if (correctingOwnPayment) setSavingOwnPayment(false);
     }
   };
 
@@ -1058,7 +1108,7 @@ export function PaymentModal({
                   {paymentError}
                 </div>
               )}
-              <button type="submit" disabled={balance <= 0.01 || isSubmittingPayment} className="w-full py-3 bg-emerald-600 text-white rounded-xl text-[10px] font-bold tracking-widest uppercase hover:bg-emerald-700 transition-colors flex items-center justify-center gap-2 disabled:bg-slate-300 disabled:cursor-not-allowed">
+              <button type="submit" disabled={balance <= 0.01 || isSubmittingPayment || Boolean(cancellingOwnPayment)} className="w-full py-3 bg-emerald-600 text-white rounded-xl text-[10px] font-bold tracking-widest uppercase hover:bg-emerald-700 transition-colors flex items-center justify-center gap-2 disabled:bg-slate-300 disabled:cursor-not-allowed">
                  {isSubmittingPayment ? <Loader2 className="w-4 h-4 animate-spin" /> : <DollarSign className="w-4 h-4" />}
                  {isSubmittingPayment ? 'Registrando pago...' : 'Registrar Pago'}
               </button>
@@ -1076,6 +1126,15 @@ export function PaymentModal({
                   const cashOwner = payment.paidByName || payment.paidByEmail || payment.createdByName || payment.createdByEmail || '';
                   const wasPaidWithCashBox = payment.method === 'caja_efectivo';
                   const isExternal = isThirdPartyPayment(payment);
+                  const editable = canEditPaymentRecord?.(payment, idx);
+                  const simpleOwnPayment = editable && !canEditExistingPayments && canCorrectOwnPayments
+                    && !isExternal && !payment.thirdPartyPayerId && !payment.thirdPartyPayerName
+                    && !payment.reimbursements?.length && !Number(payment.reimbursedAmount) && payment.cashAccount !== 'general'
+                    && (!payment.paidByEmail || payment.paidByEmail.trim().toLowerCase() === currentUserEmail);
+                  const canCancelOwn = simpleOwnPayment && Boolean(payment.correctionVersion);
+                  const hasOwnPaymentCash = Boolean(wasPaidWithCashBox && payment.cashMovementId && simpleOwnPayment);
+                  const canAssignPersonalCash = simpleOwnPayment && ownCashBox && (!payment.method || payment.method === 'otro')
+                    && !payment.cashAccount && !payment.cashMovementId;
                   const reimbursementBalance = getReimbursementBalanceCents(payment) / 100;
                   const editableMaxAmount = Math.max(0, (toMoneyCents(item.total) - (totalPaidCents - toMoneyCents(payment.amount))) / 100);
                   return (
@@ -1119,6 +1178,19 @@ export function PaymentModal({
                             <span className="mt-1 block text-[11px] font-normal text-slate-500">Cambiar o quitar la caja conserva el pago y corrige el movimiento de efectivo.</span>
                           </label>
                         )}
+                        {(canAssignPersonalCash || hasOwnPaymentCash) && (
+                          <label className="block text-xs font-bold text-slate-700">
+                            Caja del pago
+                            <select name="editCashBoxId" defaultValue={hasOwnPaymentCash ? 'keep' : 'none'} disabled={savingOwnPayment}
+                              className="mt-1 w-full rounded border border-slate-200 bg-white px-3 py-2 text-xs">
+                              <option value="none">Sin caja · pagado por otro medio</option>
+                              {hasOwnPaymentCash
+                                ? <option value="keep">Mi caja del proyecto</option>
+                                : <option value="personal">Mi caja del proyecto · ${ownCashBox?.balance.toLocaleString('es-AR')} disponible</option>}
+                            </select>
+                            <span className="mt-1 block text-[11px] font-normal text-slate-500">Al guardar, GOAT ajusta el saldo de tu caja y conserva el pago.</span>
+                          </label>
+                        )}
                         <label className="flex items-center justify-between gap-2 px-3 py-2 bg-white border border-dashed border-slate-200 rounded text-[10px] font-bold uppercase tracking-widest text-slate-400 cursor-pointer hover:text-slate-900 hover:border-slate-900">
                           <span>{editReceipt ? editReceipt.name : payment.receipt?.url ? 'Reemplazar comprobante' : 'Agregar comprobante'}</span>
                           <Paperclip className="w-3.5 h-3.5" />
@@ -1129,10 +1201,12 @@ export function PaymentModal({
                             onChange={(event) => attachEditReceipt(event.target.files?.[0])}
                           />
                         </label>
+                        {ownPaymentError && <p role="alert" className="text-xs text-rose-700">{ownPaymentError}</p>}
                         <div className="flex gap-2">
-                          <button type="submit" className="flex-1 px-3 py-2 bg-slate-900 text-white rounded text-[10px] font-black uppercase tracking-widest">Guardar</button>
+                          <button type="submit" disabled={savingOwnPayment} className="flex-1 px-3 py-2 bg-slate-900 text-white rounded text-[10px] font-black uppercase tracking-widest disabled:opacity-60">{savingOwnPayment ? 'Guardando…' : 'Guardar'}</button>
                           <button
                             type="button"
+                            disabled={savingOwnPayment}
                             onClick={() => {
                               setEditingPaymentIndex(null);
                               setEditReceipt(null);
@@ -1184,45 +1258,51 @@ export function PaymentModal({
                             <Calendar className="w-2.5 h-2.5" />
                             {formatDate(payment.date)}
                           </div>
-                          {(canEditExistingPayments || canCorrectOwnPayments) && canEditPaymentRecord?.(payment, idx) && (
+                          {(canEditExistingPayments || canCorrectOwnPayments) && editable && (
                             <button
                               type="button"
+                              disabled={savingOwnPayment || Boolean(cancellingOwnPayment)}
                               onClick={() => {
                                 openedPayment.current = payment;
                                 setEditingPaymentIndex(idx);
                                 setEditPaymentDateInput(toDateInputValue(payment.date));
                                 setEditReceipt(null);
+                                setOwnPaymentError('');
                               }}
                               className="mt-2 text-[10px] font-bold uppercase px-3 py-1.5 rounded-lg bg-white text-slate-600 border border-slate-200 hover:border-black hover:text-black"
                             >
                               Editar
                             </button>
                           )}
-                          {canEditExistingPayments && canEditPaymentRecord?.(payment, idx) && (!isExternal || !payment.reimbursements?.length) && (
+                          {(canCancelOwn || canEditExistingPayments && editable && (!isExternal || !payment.reimbursements?.length)) && (
                             <button
                               type="button"
-                              disabled={isDeletingPayment === idx}
+                              disabled={isDeletingPayment === idx || Boolean(cancellingOwnPayment) || Boolean(canCancelOwn && (isSubmittingPayment || editingPaymentIndex !== null))}
                               onClick={async (e) => {
                                 e.preventDefault();
                                 e.stopPropagation();
-                                await onDeletePayment(idx);
+                                if (canCancelOwn) await cancelOwnPayment(payment, idx);
+                                else await onDeletePayment(idx);
                               }}
                               className={cn(
                                 "mt-2 text-[10px] font-bold uppercase px-3 py-1.5 rounded-lg transition-all flex items-center justify-center border shadow-sm active:scale-95 w-full",
-                                isDeletingPayment === idx
+                                isDeletingPayment === idx || cancellingOwnPayment === payment.id
                                   ? "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed"
                                   : "bg-white text-rose-600 border-rose-200 hover:bg-rose-600 hover:text-white"
                               )}
                             >
-                              {isDeletingPayment === idx ? (
-                                "Borrando..."
+                              {isDeletingPayment === idx || cancellingOwnPayment === payment.id ? (
+                                'Anulando…'
                               ) : (
-                                <><Trash2 className="w-3 h-3 mr-1" /> Eliminar Pago</>
+                                <><Trash2 className="w-3 h-3 mr-1" /> {canCancelOwn ? 'Eliminar mi pago' : 'Eliminar pago'}</>
                               )}
                             </button>
                           )}
                         </div>
                       </div>
+                    )}
+                    {ownCancellationError?.paymentId === payment.id && (
+                      <p role="alert" className="mt-2 text-xs text-rose-700">{ownCancellationError.message}</p>
                     )}
                     {isExternal && editingPaymentIndex !== idx && (
                       <div className="mt-3 space-y-2 border-t border-slate-200 pt-3">

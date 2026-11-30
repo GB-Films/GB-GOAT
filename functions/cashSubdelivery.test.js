@@ -170,5 +170,34 @@ test('project cash recipients and collaborator handovers respect current access 
     assert.equal(contested.filter(result => result.status === 'fulfilled').length, 1);
     assert.equal(contested.find(result => result.status === 'rejected').reason.code, 'failed-precondition');
     assert.equal(availablePersonalCents(await rows(), people.producer), 2000);
+
+    const generalReturn = intent(7, undefined, 10, returnData);
+    delete generalReturn.toUserEmail;
+    const pooled = await call('producer', generalReturn);
+    const unassigned = (await movement(pooled.id).get()).data();
+    assert.equal(unassigned.status, 'pending');
+    assert.equal(unassigned.toUserEmail, undefined);
+    assert.equal(availablePersonalCents(await rows(), people.producer), 1000);
+    assert.equal((await call('producer', generalReturn)).repeated, true);
+    await assert.rejects(call('producer', { action: 'confirmReturn', movementId: pooled.id }), { code: 'permission-denied' });
+    await assert.rejects(call('extraAdmin', { action: 'confirmReturn', movementId: pooled.id }), { code: 'permission-denied' });
+    await assert.rejects(call('tomas', { action: 'confirmReturn', movementId: pooled.id }, false), { code: 'permission-denied' });
+    await assert.rejects(call('tomas', { action: 'confirmReturn', movementId: transfer.id }), { code: 'permission-denied' });
+    const confirmation = { action: 'confirmReturn', movementId: pooled.id };
+    const raced = await Promise.allSettled([call('tomas', confirmation), call('agustin', confirmation)]);
+    assert.equal(raced.filter(result => result.status === 'fulfilled').length, 1);
+    assert.match(raced.find(result => result.status === 'rejected').reason.message, /ya fue confirmada/);
+    const confirmedReturn = (await movement(pooled.id).get()).data();
+    assert.equal(confirmedReturn.status, 'confirmed');
+    assert.equal((await call(confirmedReturn.confirmedBy, confirmation)).repeated, true);
+    assert.equal(availablePersonalCents(await rows(), people.producer), 1000, 'confirmation settles a prior reservation, not a second debit');
+    await call('agustin', { action: 'confirmReturn', movementId: saved.id });
+    assert.equal((await movement(saved.id).get()).data().confirmedBy, 'agustin', 'legacy pending returns can also be received by another custodian');
+    const ownReturn = intent(8, undefined, 1, returnData);
+    delete ownReturn.toUserEmail;
+    await movement('guido-funds').set({ type: 'entrega', status: 'confirmed', cashAccount: 'general', amount: 5, toUserEmail: people.guido });
+    const fromGuido = await call('guido', ownReturn);
+    await assert.rejects(call('guido', { action: 'confirmReturn', movementId: fromGuido.id }), { code: 'permission-denied' });
+    await call('tomas', { action: 'confirmReturn', movementId: fromGuido.id });
   } finally { await deleteApp(app); }
 });

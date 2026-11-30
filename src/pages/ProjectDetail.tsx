@@ -1,6 +1,6 @@
 import { handleProjectAttachmentLink, projectAttachmentHref } from '../lib/portalInvoiceLink';
 import { canAccessGeneralCash } from '../lib/generalCashAccess';
-import { readProjectCashMovements, readProjectCashRecipients, watchProjectCashMovements, type ProjectCashRecipients } from '../lib/projectCashQueries';
+import { readProjectCashRecipients, watchProjectCashMovements, type ProjectCashRecipients } from '../lib/projectCashQueries';
 import { ProjectScopePermissions } from '../components/ProjectScopePermissions';
 import React, { useState, useEffect, useRef } from 'react';
 import { flushSync } from 'react-dom';
@@ -117,13 +117,12 @@ import { getReimbursementBalanceCents, getReimbursedCents, isThirdPartyPayment }
 import { getFileExtension, sanitizeFileName, validateSpreadsheetImport } from '../lib/files';
 import { PROJECT_STATUSES } from '../lib/projects';
 import { getExpenseInvoices, getInvoiceDocumentKey, type ExpenseInvoiceDocument } from '../lib/invoices';
-import { buildPaymentCashBoxOptions, calculateCashBalances, calculateCashBoxSummaries, calculateGeneralCashSummary, isPendingCashReceipt, GENERAL_CASH_ACCOUNT } from '../lib/cashBoxes';
+import { buildPaymentCashBoxOptions, calculateCashBalances, calculateCashBoxSummaries, calculateGeneralCashSummary, canConfirmGeneralCashReturn, isPendingCashReceipt, GENERAL_CASH_ACCOUNT } from '../lib/cashBoxes';
 import { cashMovementOptions } from '../lib/cashBoxDefaults';
 import { expenseNeedsProviderRegistration } from '../lib/providerRegistration';
 import { useProviderRegistrationEvidence } from '../hooks/useProviderRegistrationEvidence';
 import { buildLinkedProviderInviteExpiration, DETACH_PROVIDER_INVITE_CONFIRMATION } from '../lib/providerInvites';
 import { resolveCashMovementTarget } from '../lib/cashMovementTargets';
-import { resolveCashReturnRecipientEmail } from '../lib/cashReturnRecipient';
 import { canChangePaymentCash, assertCanChangePaymentCash } from '../lib/paymentCashAccess';
 import { assertCashPaymentLink, buildUnpaidAmountCorrectionAudit, canEditScopedExpenseDetails, findCurrentPayment, hasRecordedPayment, hasActiveExpensePayments, isUnpaidAmountCorrection, prepareExpenseEdit, sameExpenseVersion, samePaymentTarget } from '../lib/expenseEdits';
 import { canDeleteUnpaidAreaExpense, deleteUnpaidExpenseWithConfirmation, unpaidExpenseDeletionErrorMessage } from '../lib/expenseDeletion';
@@ -773,7 +772,6 @@ export default function ProjectDetail() {
   const [cashMovements, setCashMovements] = useState<CashMovement[]>([]);
   const [cashRecipientEmail, setCashRecipientEmail] = useState('');
   const [cashTransferTargetEmail, setCashTransferTargetEmail] = useState('');
-  const [cashReturnRecipientChoice, setCashReturnRecipientChoice] = useState('');
   const [isCreatingCashDelivery, setIsCreatingCashDelivery] = useState(false);
   const [cashMovementDialog, setCashMovementDialog] = useState<'entrega' | 'transferencia' | 'devolucion' | null>(null);
   const [cashRecipients, setCashRecipients] = useState<{ scope: string; entries?: ProjectCashRecipients; error?: string }>();
@@ -4224,19 +4222,15 @@ export default function ProjectDetail() {
       })
   ), [cashMovements, currentUserEmail]);
   const pendingCashReturns = React.useMemo(() => (
-    cashMovements.filter((movement) => canViewGeneralCash && movement.type === 'devolucion'
-      && movement.status === 'pending'
-      && normalizeEmail(movement.toUserEmail) === currentUserEmail)
-  ), [cashMovements, currentUserEmail, canViewGeneralCash]);
-  const cashRecipientsOpen = cashMovementDialog !== null;
+    cashMovements.filter((movement) => canConfirmGeneralCashReturn(movement, currentUserEmail, isProjectAdmin))
+  ), [cashMovements, currentUserEmail, isProjectAdmin]);
+  const cashTransferOpen = cashMovementDialog === 'transferencia';
   const cashRecipientState = cashRecipients?.scope === loadScope ? cashRecipients : undefined;
-  const cashReturnRecipients = cashRecipientState?.entries?.returns || [];
-  const cashReturnRecipientEmail = resolveCashReturnRecipientEmail(cashReturnRecipients, cashReturnRecipientChoice);
   const transferRecipients = cashRecipientState?.entries?.transfers || [];
   const selectedTransferRecipient = transferRecipients.find(person => person.email === cashTransferTargetEmail)?.email || '';
 
   useEffect(() => {
-    if (!id || !cashRecipientsOpen) return;
+    if (!id || !cashTransferOpen) return;
     let active = true;
     setCashRecipients({ scope: loadScope });
     void readProjectCashRecipients(db, id).then(entries => {
@@ -4245,7 +4239,7 @@ export default function ProjectDetail() {
       if (active) setCashRecipients({ scope: loadScope, error: 'No pudimos cargar los destinatarios. Cerrá y volvé a abrir el formulario.' });
     });
     return () => { active = false; };
-  }, [id, cashRecipientsOpen, loadScope]);
+  }, [id, cashTransferOpen, loadScope]);
 
   const visibleCashRows = React.useMemo(() => (
     cashLedgerPeople(cashResponsibles, cashMovements)
@@ -4287,7 +4281,6 @@ export default function ProjectDetail() {
   }, [cashRecipientEmail, cashResponsibles]);
 
   useEffect(() => {
-    setCashReturnRecipientChoice('');
     setCashTransferTargetEmail('');
     setCashMovementDialog(null);
     setIsCreatingOwnCashMovement(false);
@@ -4975,17 +4968,17 @@ export default function ProjectDetail() {
 
   const createOwnCashMovement = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!id || !user?.uid || !hasAssignedCashBox || isCreatingOwnCashMovement || !cashRecipientState?.entries) return;
+    if (!id || !user?.uid || !hasAssignedCashBox || isCreatingOwnCashMovement) return;
     const returning = cashMovementDialog === 'devolucion';
     const form = event.currentTarget;
     const formData = new FormData(form);
     const toEmail = normalizeEmail(formData.get('toUserEmail') as string);
-    const recipient = (returning ? cashReturnRecipients : transferRecipients).find(item => item.email === toEmail);
+    const recipient = transferRecipients.find(item => item.email === toEmail);
     const amount = Number(formData.get('amount'));
     const notes = String(formData.get('notes') || '').trim();
     const date = returning ? parseProjectDate(String(formData.get('date') || '')) : new Date();
-    if (!recipient || !Number.isFinite(amount) || amount <= 0 || !date) {
-      alert(returning ? 'Elegí un responsable de Caja General e ingresá una fecha y un monto válidos.' : 'Elegí una persona e ingresá un monto válido.');
+    if ((!returning && !recipient) || !Number.isFinite(amount) || amount <= 0 || !date) {
+      alert(returning ? 'Ingresá una fecha y un monto válidos para la devolución.' : 'Elegí una persona e ingresá un monto válido.');
       return;
     }
     const key = JSON.stringify([loadScope, returning, toEmail, amount, notes, returning ? date.toISOString() : null]);
@@ -4995,8 +4988,8 @@ export default function ProjectDetail() {
     try {
       const call = httpsCallable<unknown, { id: string; repeated: boolean }>(getFunctions(auth.app, 'us-central1'), 'createCashSubdelivery');
       const { data: result } = await call({
-        projectId: id, requestId, toUserEmail: toEmail, amount, notes, receiptVersion: 1,
-        ...(returning ? { action: 'createReturn', date: date.toISOString() } : {}),
+        projectId: id, requestId, amount, notes, receiptVersion: 1,
+        ...(returning ? { action: 'createReturn', date: date.toISOString() } : { toUserEmail: toEmail }),
       });
       if (cashMovementAttempt.current?.requestId === requestId) cashMovementAttempt.current = null;
       if (cashUiScope.current !== loadScope) return;
@@ -5004,17 +4997,17 @@ export default function ProjectDetail() {
         id: result.id, type: returning ? 'devolucion' : 'transferencia',
         ...(returning ? { cashAccount: GENERAL_CASH_ACCOUNT } : { cashAccount: 'personal', subdelivery: true, receiptVersion: 1 }),
         status: 'pending', amount, date, fromUserEmail: currentUserEmail, fromUserName: currentUserName,
-        toUserEmail: toEmail, toUserName: recipient.displayName, notes,
+        ...(recipient && !returning ? { toUserEmail: toEmail, toUserName: recipient.displayName } : {}), notes,
         createdBy: user.uid, createdByEmail: currentUserEmail, createdByName: currentUserName, createdAt: new Date(),
       };
       if (!result.repeated) setCashMovements(current => current.some(row => row.id === result.id) ? current : [movement, ...current]);
       form.reset();
       showExpenseConfirmation(result.repeated
         ? 'El movimiento ya estaba registrado. Podés consultar su estado en Cajas.'
-        : `${returning ? 'Devolución' : 'Entrega'} pendiente de confirmación por ${recipient.displayName}.`, 'warning');
+        : returning ? 'Devolución a Caja General pendiente de confirmación.'
+          : `Entrega pendiente de confirmación por ${recipient?.displayName || toEmail}.`, 'warning');
       setSelectedCashBox(currentUserEmail);
       setCashMovementDialog(null);
-      setCashReturnRecipientChoice('');
       setCashTransferTargetEmail('');
     } catch (error: any) {
       if (cashUiScope.current === loadScope) alert(error.message || 'No pudimos verificar el registro. Reintentá con los mismos datos para evitar duplicados.');
@@ -5024,32 +5017,24 @@ export default function ProjectDetail() {
   };
 
   const confirmCashReturn = async (movement: CashMovement) => {
-    if (!id || !user?.uid || !isProjectAdmin || !canViewGeneralCash || movement.type !== 'devolucion'
-      || movement.status !== 'pending' || normalizeEmail(movement.toUserEmail) !== currentUserEmail
-      || confirmingCashReturnId) return;
+    if (!id || !user?.uid || !canConfirmGeneralCashReturn(movement, currentUserEmail, isProjectAdmin) || confirmingCashReturnId) return;
     const amount = Number(movement.amount) || 0;
     if (!window.confirm(`¿Confirmás que recibiste $${amount.toLocaleString()} de ${movement.fromUserName || movement.fromUserEmail} para Caja General? La caja asignada a esa persona se reducirá al confirmar.`)) return;
     setConfirmingCashReturnId(movement.id);
     try {
-      const movements = await readProjectCashMovements(db, id, currentUserEmail) as CashMovement[];
-      const latest = movements.find((entry) => entry.id === movement.id);
-      const balance = calculateCashBalances(movements).get(normalizeEmail(movement.fromUserEmail)) || 0;
-      if (!latest || latest.status !== 'pending' || amount > balance + 0.01) {
-        alert('El saldo o el estado de esta devolución cambió. Revisá la caja antes de confirmarla.');
-        return;
-      }
+      await httpsCallable(getFunctions(auth.app, 'us-central1'), 'createCashSubdelivery')({ action: 'confirmReturn', projectId: id, movementId: movement.id });
+      if (cashUiScope.current !== loadScope) return;
       const updates = {
-        status: 'confirmed' as const, confirmedAt: serverTimestamp(),
+        status: 'confirmed' as const, confirmedAt: new Date(),
         confirmedBy: user.uid, confirmedByEmail: currentUserEmail,
-        confirmedByName: currentUserName, updatedAt: serverTimestamp(),
+        confirmedByName: currentUserName, updatedAt: new Date(),
       };
-      await updateDoc(doc(db, 'projects', id, 'cashMovements', movement.id), updates);
       setCashMovements((current) => current.map((entry) => entry.id === movement.id
-        ? { ...entry, ...updates, confirmedAt: new Date(), updatedAt: new Date() } : entry));
+        ? { ...entry, ...updates } : entry));
       showExpenseConfirmation(`Recibiste $${amount.toLocaleString()} y se descontaron de la caja de ${movement.fromUserName || movement.fromUserEmail}.`);
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error confirming cash return:', error);
-      alert('No se pudo confirmar la devolución. Intentá nuevamente.');
+      if (cashUiScope.current === loadScope) alert(error?.message || 'No se pudo confirmar la devolución. Revisá el estado en Cajas antes de volver a intentar.');
     } finally {
       setConfirmingCashReturnId('');
     }
@@ -7262,11 +7247,11 @@ export default function ProjectDetail() {
             {cashMovementDialog && <CashMovementDialog kind={cashMovementDialog} onKindChange={setCashMovementDialog}
               onClose={() => setCashMovementDialog(null)} canDeliver={canDeliverGeneralCash} canTransfer={hasAssignedCashBox}
               canReturn={hasAssignedCashBox} hasAssignedCashBox={hasAssignedCashBox}
-              recipients={cashMovementDialog === 'entrega' ? cashResponsibles : cashMovementDialog === 'transferencia' ? transferRecipients : cashReturnRecipients}
-              recipientEmail={cashMovementDialog === 'entrega' ? cashRecipientEmail : cashMovementDialog === 'transferencia' ? selectedTransferRecipient : cashReturnRecipientEmail}
-              recipientsLoading={cashMovementDialog !== 'entrega' && !cashRecipientState?.entries && !cashRecipientState?.error}
-              recipientsError={cashMovementDialog !== 'entrega' ? cashRecipientState?.error : undefined}
-              onRecipientChange={cashMovementDialog === 'entrega' ? setCashRecipientEmail : cashMovementDialog === 'transferencia' ? setCashTransferTargetEmail : setCashReturnRecipientChoice}
+              recipients={cashMovementDialog === 'entrega' ? cashResponsibles : transferRecipients}
+              recipientEmail={cashMovementDialog === 'entrega' ? cashRecipientEmail : selectedTransferRecipient}
+              recipientsLoading={cashTransferOpen && !cashRecipientState?.entries && !cashRecipientState?.error}
+              recipientsError={cashTransferOpen ? cashRecipientState?.error : undefined}
+              onRecipientChange={cashMovementDialog === 'entrega' ? setCashRecipientEmail : setCashTransferTargetEmail}
               availableBalance={availableReturnBalance} currentBalance={currentCashBalance} ownName={currentUserName || currentUserEmail}
               defaultDate={toProjectDateInputValue(new Date())}
               busy={isCreatingCashDelivery || isCreatingOwnCashMovement}
@@ -8372,7 +8357,9 @@ export default function ProjectDetail() {
           onClose={() => setPaymentModalOpen(false)}
           onPaymentStateChange={updatePaymentState}
           onDeletePayment={deletePaymentFromSelectedItem}
-          onCashMovementCreated={(movement) => setCashMovements((current) => [movement as CashMovement, ...current])}
+          onCashMovementCreated={(movement: CashMovement) => setCashMovements((current) => current.some(row => row.id === movement.id)
+            ? current.map(row => row.id === movement.id ? { ...row, ...movement } : row)
+            : [movement, ...current])}
           onCashMovementUpdated={(movementId, updates) => setCashMovements((current) => current.map((movement) => (
             movement.id === movementId ? { ...movement, ...updates } : movement
           )))}

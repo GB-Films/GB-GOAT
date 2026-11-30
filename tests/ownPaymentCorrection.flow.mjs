@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-export async function testOwnPaymentCorrections({ db, call, snapshot }) {
+export async function testOwnPaymentCorrections({ db, call, snapshot, hash }) {
   const projectId = 'own-corrections', root = db.doc(`projects/${projectId}`);
   const auth = (uid = 'editor') => ({ uid, token: { email: `${uid}@example.test`, email_verified: true } });
   await root.set({ name: 'Proyecto ficticio', activeAreas: ['Post'], collaboratorEmails: ['editor@example.test', 'viewer@example.test'] });
@@ -68,4 +68,106 @@ export async function testOwnPaymentCorrections({ db, call, snapshot }) {
   const simultaneous = await Promise.allSettled(attempts.map(attempt => invoke(attempt)));
   assert.equal(simultaneous.filter(result => result.status === 'fulfilled').length, 1, 'two corrections cannot spend the same available cash');
   console.log('PASS: own payment corrections preserve foreign history, validate live author/scope/cash, audit atomically and reject stale, repeated-with-changes, excessive and revoked requests.');
+  await testOwnPaymentCashAssignment({ db, own, other, invoke, snapshot, hash });
+}
+
+async function testOwnPaymentCashAssignment({ db, own, other, invoke, snapshot, hash }) {
+  const projectId = 'own-cash-assignment', root = db.doc(`projects/${projectId}`);
+  const ledger = root.collection('cashMovements'), area = root.collection('areaExpenses');
+  const receipt = { path: `projects/${projectId}/areaExpenses/unfunded/comprobantes/original.pdf`, fileName: 'original.pdf', id: 'original' };
+  const unfunded = { ...own, id: 'unfunded-payment', amount: 30, receipt };
+  const external = { ...own, id: 'external-payment', method: 'tercero', thirdPartyPayerId: 'third-party' };
+  const shared = { ...own, id: 'shared-payment', sharedRecordId: 'shared-record' };
+  const orphan = { ...own, id: 'orphan-payment' };
+  const denied = { ...own, id: 'denied-payment' };
+  const parallel = [1, 2].map(index => ({ ...own, id: `later-${index}`, amount: 25 }));
+  const { method: _method, ...legacy } = { ...own, id: 'legacy-payment', amount: 5 };
+  const expense = (subcategory, payments) => ({ area: 'Post', subcategory, total: 70, providerId: 'supplier',
+    description: 'Gasto ficticio', paymentHistory: payments, paymentLocked: true, paid: payments.reduce((sum, p) => sum + p.amount, 0) === 70 });
+  await root.set({ activeAreas: ['Post'], collaboratorEmails: ['editor@example.test', 'viewer@example.test'] });
+  await Promise.all([
+    ...['editor', 'viewer'].map(uid => root.collection('collaborators').doc(`${uid}@example.test`).set({
+      role: 'jefe_area', canEditBudgetAreas: true, allowedTabs: ['areas'], allowedSubcategories: ['Post||Permitida'],
+    })),
+    ledger.doc('ready').set({ type: 'entrega', amount: 60, toUserEmail: 'editor@example.test', status: 'confirmed' }),
+    ledger.doc('pending').set({ type: 'transferencia', amount: 100, cashAccount: 'personal', subdelivery: true, status: 'pending',
+      fromUserEmail: 'viewer@example.test', toUserEmail: 'editor@example.test' }),
+    ledger.doc('orphan').set({ type: 'pago', amount: 20, cashAccount: 'personal', fromUserEmail: 'viewer@example.test',
+      collectionName: 'areaExpenses', itemId: 'orphan', paymentId: orphan.id }),
+    area.doc('unfunded').set(expense('Permitida', [other, unfunded])),
+    area.doc('external').set(expense('Permitida', [external])),
+    area.doc('shared').set(expense('Permitida', [shared])),
+    area.doc('orphan').set(expense('Permitida', [orphan])),
+    area.doc('denied').set(expense('Excluida', [denied])),
+    area.doc('legacy').set(expense('Permitida', [legacy])),
+    ...parallel.map(p => area.doc(p.id).set(expense('Permitida', [p]))),
+  ]);
+  const assign = (itemId, payment, attemptId = itemId) => ({ action: 'assignOwnPaymentCash', projectId, collectionName: 'areaExpenses',
+    itemId, paymentId: payment.id, expected: snapshot(payment), amount: payment.amount, date: payment.date, detail: payment.detail, attemptId });
+  const requested = assign('unfunded', unfunded);
+  await assert.rejects(invoke(requested, 'viewer'), { code: 'permission-denied' });
+  await assert.rejects(invoke(assign('unfunded', other, 'foreign')), { code: 'permission-denied' });
+  await assert.rejects(invoke(assign('denied', denied)), { code: 'permission-denied' });
+  await assert.rejects(invoke(assign('shared', shared)), { code: 'permission-denied' });
+  await assert.rejects(invoke(assign('external', external)), /sin caja ni terceros/);
+  await assert.rejects(invoke(assign('orphan', orphan)), /Ya hay un movimiento/);
+  await assert.rejects(invoke({ ...requested, cashAccount: 'general' }), { code: 'invalid-argument' });
+
+  const result = await invoke(requested);
+  const movementId = 'payment-unfunded-payment';
+  assert.equal(result.paid, true);
+  assert.equal(result.cashMovement.id, movementId);
+  assert.equal(result.paymentHistory.length, 2);
+  const { paymentHistory } = (await area.doc('unfunded').get()).data();
+  assert.deepEqual(paymentHistory[0], other);
+  const payment = paymentHistory[1];
+  for (const key of ['id', 'date', 'amount', 'detail', 'createdBy', 'createdByEmail', 'receipt']) assert.deepEqual(payment[key], unfunded[key]);
+  assert.equal(payment.cashMovementId, movementId);
+  assert.equal(payment.method, 'caja_efectivo');
+  assert.equal(payment.paidByEmail, 'editor@example.test');
+  const debit = (await ledger.doc(movementId).get()).data();
+  assert.equal(debit.fromUserEmail, 'editor@example.test');
+  assert.equal(debit.cashAccount, 'personal');
+  assert.equal(debit.amount, 30);
+  assert.equal(debit.paymentId, unfunded.id);
+  assert.equal((await root.get()).data().cashSubdeliveryRevision, 1);
+  const audit = (await root.collection('activityLog').doc('own-payment-unfunded').get()).data();
+  assert.equal(audit.before.method, 'otro');
+  assert.equal(audit.after.cashMovementId, movementId);
+  const retry = await invoke(requested);
+  assert.equal(retry.repeated, true);
+  assert.deepEqual(retry.cashMovement, result.cashMovement);
+  await assert.rejects(invoke({ ...requested, attemptId: 'stale-assignment' }), /El pago cambió/);
+  await assert.rejects(invoke(assign('unfunded', payment, 'already-assigned')), /sin caja ni terceros/);
+  assert.equal((await ledger.where('paymentId', '==', unfunded.id).get()).size, 1);
+
+  const concurrent = await Promise.allSettled(parallel.map(p => invoke(assign(p.id, p))));
+  assert.equal(concurrent.filter(entry => entry.status === 'fulfilled').length, 1);
+  assert.match(concurrent.find(entry => entry.status === 'rejected').reason.message, /saldo disponible/);
+  const legacyResult = await invoke(assign('legacy', legacy));
+  assert.equal(legacyResult.cashMovement.amount, 5);
+  assert.equal((await ledger.where('fromUserEmail', '==', 'editor@example.test').get()).docs
+    .reduce((sum, doc) => sum + doc.data().amount, 0), 60);
+  const remove = { ...assign('unfunded', payment, 'remove-personal'), action: 'removeOwnPaymentCash' };
+  const cashReceipt = db.doc('providerCashReceipts/own-correction-pending');
+  await cashReceipt.set({ paymentKey: hash({ projectId, collectionName: 'areaExpenses', itemId: 'unfunded', paymentId: payment.id }), status: 'pending_signature' });
+  await assert.rejects(invoke(remove), /recibo vigente o firmado/);
+  await cashReceipt.update({ status: 'cancelled' });
+  await assert.rejects(invoke(remove, 'viewer'), { code: 'permission-denied' });
+  await assert.rejects(invoke({ ...remove, paidByEmail: 'viewer@example.test' }), { code: 'invalid-argument' });
+  const removed = await invoke(remove);
+  assert.equal(removed.removedCashMovementId, movementId);
+  assert.equal(removed.paid, true);
+  assert.equal((await ledger.doc(movementId).get()).exists, false);
+  const withoutCash = (await area.doc('unfunded').get()).data().paymentHistory[1];
+  assert.equal(withoutCash.method, 'otro');
+  assert.equal(withoutCash.cashMovementId, undefined);
+  assert.equal(withoutCash.cashAccount, undefined);
+  assert.deepEqual(withoutCash.receipt, receipt);
+  assert.deepEqual((await area.doc('unfunded').get()).data().paymentHistory[0], other);
+  assert.equal((await invoke(remove)).removedCashMovementId, movementId);
+  assert.equal((await invoke(assign('unfunded', withoutCash, 'reassign-personal'))).cashMovement.id, movementId);
+  assert.equal((await invoke(remove)).removedCashMovementId, undefined, 'a delayed retry cannot hide reassigned cash');
+  assert.equal((await ledger.doc(movementId).get()).exists, true);
+  console.log('PASS: an authorized author assigns or removes their own cash while preserving the payment and documents.');
 }

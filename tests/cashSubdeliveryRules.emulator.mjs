@@ -18,6 +18,8 @@ try {
     await setDoc(doc(store, `${base}/collaborators/lead@example.test`), { uid: 'lead', email: 'lead@example.test', role: 'jefe_produccion', allowedCategories: ['Arte'], allowedTabs: ['cajas'] });
     await setDoc(doc(store, 'projects/other-cash-project'), { createdBy: 'other', collaboratorEmails: [] });
     await setDoc(doc(store, `${base}/cashMovements/subdelivery`), { type: 'transferencia', cashAccount: 'personal', subdelivery: true, receiptVersion: 1, status: 'pending', amount: 30, fromUserEmail: 'tomas@granberta.com', toUserEmail: 'recipient@example.test', date: new Date() });
+    await setDoc(doc(store, `${base}/cashMovements/return-to-general`), { type: 'devolucion', cashAccount: 'general',
+      status: 'pending', amount: 10, date: new Date(), fromUserEmail: 'lead@example.test', createdBy: 'lead' });
   });
   await assertSucceeds(setDoc(doc(other, `${base}/cashMovements/general`), delivery));
   await assertFails(deleteDoc(doc(other, `${base}/cashMovements/general`)));
@@ -36,6 +38,13 @@ try {
     await assertFails(deleteDoc(doc(store, `${base}/cashMovements/subdelivery`)));
   }
   await assertFails(updateDoc(doc(recipient, `${base}/cashMovements/subdelivery`), { status: 'confirmed', confirmedBy: 'recipient', confirmedByEmail: 'recipient@example.test', confirmedByName: 'Recipient', confirmedAt: serverTimestamp(), updatedAt: serverTimestamp() }));
+  const confirmed = { status: 'confirmed', confirmedBy: 'admin', confirmedByEmail: 'tomas@granberta.com', confirmedByName: 'Admin', confirmedAt: serverTimestamp(), updatedAt: serverTimestamp() };
+  const returnDoc = store => doc(store, `${base}/cashMovements/return-to-general`);
+  await assertFails(updateDoc(returnDoc(admin), confirmed));
+  await assertSucceeds(getDoc(returnDoc(lead)));
+  await assertFails(getDoc(returnDoc(recipient)));
+  await assertSucceeds(updateDoc(returnDoc(lead), { status: 'cancelled', cancelledBy: 'lead', cancelledByEmail: 'lead@example.test',
+    cancelledAt: serverTimestamp(), updatedAt: serverTimestamp() }));
   await assertFails(setDoc(doc(other, 'projects/new-with-policy'), { createdBy: 'other', generalCashDeliveryBlockedEmails: [] }));
   await assertFails(updateDoc(doc(admin, `${base}/cashMovements/general`), { amount: 1, updatedAt: serverTimestamp() }));
   await assertFails(deleteDoc(doc(admin, `${base}/cashMovements/general`)));
