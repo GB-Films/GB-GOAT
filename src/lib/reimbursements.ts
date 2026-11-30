@@ -21,12 +21,17 @@ export type ThirdPartyPayment = {
 
 const cents = (amount: unknown) => Math.round((Number(amount) || 0) * 100);
 
-export const isThirdPartyPayment = (payment: ThirdPartyPayment) => payment.method === 'tercero';
+export const isThirdPartyPayment = (payment: ThirdPartyPayment) => payment?.method === 'tercero';
 
 export const getReimbursedCents = (payment: ThirdPartyPayment) => (
   Array.isArray(payment.reimbursements)
-    ? payment.reimbursements.reduce((total, reimbursement) => total + cents(reimbursement.amount), 0)
+    ? payment.reimbursements.reduce((total, reimbursement) => total + cents(reimbursement?.amount), 0)
     : 0
+);
+
+/** Some older payments retain only the recorded reimbursement total. */
+export const getRecordedReimbursedCents = (payment: ThirdPartyPayment) => (
+  Array.isArray(payment.reimbursements) ? getReimbursedCents(payment) : Math.max(0, cents(payment.reimbursedAmount))
 );
 
 export const getReimbursementBalanceCents = (payment: ThirdPartyPayment) => (
@@ -35,13 +40,14 @@ export const getReimbursementBalanceCents = (payment: ThirdPartyPayment) => (
 
 export const getItemReimbursementBalance = (item: { paymentHistory?: ThirdPartyPayment[] }) => (
   (Array.isArray(item.paymentHistory) ? item.paymentHistory : [])
-    .reduce((total, payment) => total + getReimbursementBalanceCents(payment), 0) / 100
+    .reduce((total, payment) => total + (isThirdPartyPayment(payment)
+      ? Math.max(0, cents(payment.amount) - getRecordedReimbursedCents(payment)) : 0), 0) / 100
 );
 
 export const getCompanyPaid = (item: { paymentHistory?: ThirdPartyPayment[] }) => (
   (Array.isArray(item.paymentHistory) ? item.paymentHistory : [])
     .reduce((total, payment) => total + (isThirdPartyPayment(payment)
-      ? getReimbursedCents(payment) : cents(payment.amount)), 0) / 100
+      ? getRecordedReimbursedCents(payment) : cents(payment?.amount)), 0) / 100
 );
 
 export const assertReimbursementAmount = (payment: ThirdPartyPayment, amount: number) => {

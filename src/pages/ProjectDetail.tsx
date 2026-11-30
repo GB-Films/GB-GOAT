@@ -113,7 +113,8 @@ import { getSubcategoryBudgetCapacity } from '../lib/subcategoryBudget';
 import { moveAreaSubcategory, reorderDisplayedCategories } from '../lib/areaStructureOrder';
 import { resolveAreaSelection, revealMovedExpenseArea } from '../lib/areaSelectionPreference';
 import { useProjectWorkingView } from '../hooks/useProjectWorkingView';
-import { getReimbursementBalanceCents, getReimbursedCents, isThirdPartyPayment } from '../lib/reimbursements';
+import { getCompanyPaid, getItemReimbursementBalance, getRecordedReimbursedCents, isThirdPartyPayment } from '../lib/reimbursements';
+import { expensePayableEntries } from '../lib/expensePayees';
 import { getFileExtension, sanitizeFileName, validateSpreadsheetImport } from '../lib/files';
 import { PROJECT_STATUSES } from '../lib/projects';
 import { getExpenseInvoices, getInvoiceDocumentKey, type ExpenseInvoiceDocument } from '../lib/invoices';
@@ -4427,13 +4428,14 @@ export default function ProjectDetail() {
       if (collectionName === 'areaExpenses' ? !canSeeAreaSubcategory(item.area, item.subcategory) : !isProjectAdmin && !allowedCategories.includes(item.area || '')) return;
       (Array.isArray(item.paymentHistory) ? item.paymentHistory : []).forEach((payment: Payment, index: number) => {
         if (!isThirdPartyPayment(payment)) return;
+        const reimbursed = getRecordedReimbursedCents(payment);
         rows.push({
           key: `${collectionName}-${item.id}-${payment.id || index}`,
           name: payment.thirdPartyPayerName || 'Persona sin identificar',
           area: item.area || 'Sin area', description: item.description || 'Gasto',
           amount: Number(payment.amount) || 0,
-          reimbursed: getReimbursedCents(payment) / 100,
-          debt: getReimbursementBalanceCents(payment) / 100,
+          reimbursed: reimbursed / 100,
+          debt: Math.max(0, Math.round((Number(payment.amount) || 0) * 100) - reimbursed) / 100,
           item, collectionName,
         });
       });
@@ -4447,45 +4449,26 @@ export default function ProjectDetail() {
     [financeSearch, financeStatusFilter, providerSaldosByArea]);
 
   const paymentScheduleLines = React.useMemo<ProjectPaymentScheduleLine[]>(() => (
-    [...providerSaldos.flatMap((saldo) => (
-      saldo.entries.map((entry) => {
-        const debt = Math.max(0, Number(entry.total) - Number(entry.paid || 0));
-        return {
-          id: `${entry.collectionName}-${entry.id}`,
-          collectionName: entry.collectionName,
-          item: entry.item,
-          projectId: project?.id,
-          projectName: project?.name || 'Proyecto actual',
-          area: saldo.area,
-          providerName: saldo.name,
-          providerCuit: saldo.cuit,
-          cbu: saldo.cbu,
-          description: entry.description || 'Movimiento',
-          total: Number(entry.total) || 0,
-          paid: Number(entry.paid) || 0,
-          debt,
-          paymentDate: entry.item?.paymentDate,
-          source: entry.collectionName === 'areaExpenses' ? 'Gestion por Areas' : 'Presupuesto Principal',
-          invoice: entry.invoice,
-        };
-      })
-    )), ...thirdPartyBalances.map((row) => ({
-      id: `reintegro-${row.key}`,
-      collectionName: row.collectionName,
-      item: row.item,
-      projectId: project?.id,
-      projectName: project?.name || 'Proyecto actual',
-      area: row.area,
-      providerName: row.name,
-      providerCuit: '', cbu: '',
-      description: `Reintegro por ${row.description}`,
-      total: row.amount, paid: row.reimbursed, debt: row.debt,
-      paymentDate: row.item.paymentDate,
-      source: 'Reintegro a tercero', invoice: undefined,
-    }))]
-    .filter((line) => line.debt > 0.01)
+    providerSaldos.flatMap(saldo => saldo.entries.flatMap(entry => (
+      expensePayableEntries(entry.item).map(({ onlyReimbursement, ...line }) => ({
+        ...line,
+        id: entry.collectionName + '-' + line.id,
+        collectionName: entry.collectionName,
+        item: entry.item,
+        projectId: project?.id,
+        projectName: project?.name || 'Proyecto actual',
+        area: saldo.area,
+        providerName: onlyReimbursement ? line.providerName || 'Persona sin identificar' : saldo.name,
+        providerCuit: onlyReimbursement ? '' : saldo.cuit,
+        cbu: onlyReimbursement ? '' : saldo.cbu,
+        paymentDate: onlyReimbursement ? entry.item?.paymentDate : line.paymentDate,
+        source: onlyReimbursement ? 'Reintegro a tercero' : entry.collectionName === 'areaExpenses' ? 'Gestion por Areas' : 'Presupuesto Principal',
+        invoice: onlyReimbursement ? undefined : entry.invoice,
+      }))
+    )))
+    .filter(line => line.debt > 0.01)
     .sort((a, b) => a.providerName.localeCompare(b.providerName, 'es'))
-  ), [project?.id, project?.name, providerSaldos, thirdPartyBalances]);
+  ), [project?.id, project?.name, providerSaldos]);
 
   const paymentScheduleCalendarDays = React.useMemo(() => (
     buildPaymentCalendarDays(paymentScheduleLines, paymentScheduleAnchor)
@@ -4650,8 +4633,7 @@ export default function ProjectDetail() {
   const exportMainBudget = (format: 'xlsx' | 'csv') => {
     const rows: Record<string, any>[] = budgetItems.map(item => {
       const providerPaid = getPaymentTotal(item);
-      const reimbursementDebt = (Array.isArray(item.paymentHistory) ? item.paymentHistory : [])
-        .reduce((sum: number, payment: Payment) => sum + getReimbursementBalanceCents(payment) / 100, 0);
+      const reimbursementDebt = getItemReimbursementBalance(item);
       return {
       Tipo: 'Partida',
       'Presupuesto asignado': '',
@@ -4665,7 +4647,7 @@ export default function ProjectDetail() {
       'Fecha Pago': item.paymentDate ? formatDate(item.paymentDate) : '',
       'Rodaje a Pago': getPaymentLeadTimeLabel(item.paymentDate, getShootingEndDate(project)),
       Pagado: item.paid ? 'Si' : 'No',
-      'Pagado por empresa': providerPaid - reimbursementDebt,
+      'Pagado por empresa': getCompanyPaid(item),
       'Deuda proveedor': Math.max(0, (Number(item.total) || 0) - providerPaid),
       'Reintegros pendientes': reimbursementDebt,
       Deuda: Math.max(0, (Number(item.total) || 0) - providerPaid) + reimbursementDebt,
@@ -4685,8 +4667,7 @@ export default function ProjectDetail() {
   const exportAreaBudget = (format: 'xlsx' | 'csv') => {
     const rows = areaExpenses.filter(item => canSeeAreaSubcategory(item.area, item.subcategory)).map(item => {
       const paid = getPaymentTotal(item);
-      const reimbursementDebt = (Array.isArray(item.paymentHistory) ? item.paymentHistory : [])
-        .reduce((sum: number, payment: Payment) => sum + getReimbursementBalanceCents(payment) / 100, 0);
+      const reimbursementDebt = getItemReimbursementBalance(item);
       return {
         Area: item.area || '',
         Subcategoria: cleanAreaExpenseSubcategory(item.subcategory),
@@ -4699,7 +4680,7 @@ export default function ProjectDetail() {
         'Fecha Pago': item.paymentDate ? formatDate(item.paymentDate) : '',
         'Rodaje a Pago': getPaymentLeadTimeLabel(item.paymentDate, getShootingEndDate(project)),
         Pagado: paid,
-        'Pagado por empresa': paid - reimbursementDebt,
+        'Pagado por empresa': getCompanyPaid(item),
         'Deuda proveedor': Math.max(0, (Number(item.total) || 0) - paid),
         'Reintegros pendientes': reimbursementDebt,
         Deuda: Math.max(0, (Number(item.total) || 0) - paid) + reimbursementDebt,
@@ -7487,7 +7468,7 @@ export default function ProjectDetail() {
             {thirdPartyBalances.length > 0 && (
               <section className="rounded-xl border border-amber-200 bg-amber-50 p-4">
                 <h3 className="text-sm font-black text-amber-900">Reintegros a personas que pagaron gastos</h3>
-                <p className="mt-1 text-xs text-amber-800">El proveedor del gasto ya cobró. Estos importes se deben a quien adelantó el dinero.</p>
+                <p className="mt-1 text-xs text-amber-800">El saldo muestra cuánto falta devolver a quienes adelantaron dinero para estos gastos.</p>
                 <div className="mt-3 space-y-2">
                   {thirdPartyBalances.map((row) => (
                     <div key={row.key} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white p-3 text-xs">

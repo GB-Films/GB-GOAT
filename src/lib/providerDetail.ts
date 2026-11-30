@@ -1,11 +1,10 @@
 import { collection, query, getDocs, where } from 'firebase/firestore';
 import { db } from './firebase';
-import { getPaymentTotal } from './projectFinance';
-import { getProviderExpenseDocuments, uniqueProviderDocuments } from './providerDocuments';
+import { uniqueProviderDocuments } from './providerDocuments';
 import { financialDocumentsForExpense } from './providerFinancialRecords';
-import { isInternalBudgetEstimate } from './internalBudgetEstimate';
 import { providerFinanceRequest } from './providerFinance';
 import { readProjectSummaries, readScopedProject } from './projectScopedData';
+import { providerExpenseLines } from './providerExpenseLines';
 export async function loadProviderDetail(provider: any, profile: any) {
 
   const admin = profile.role === 'admin';
@@ -20,61 +19,9 @@ export async function loadProviderDetail(provider: any, profile: any) {
     const scoped = admin ? null : await readScopedProject(project.id, 'proveedores');
     const [budget, areas] = scoped ? [scoped.budgetItems, scoped.areaExpenses] : await Promise.all(
       ['budgetItems', 'areaExpenses'].map(name => getDocs(collection(db, 'projects', project.id, name)).then(snap => snap.docs.map(item => ({ id: item.id, ...item.data() })))));
-    const sourceProject = scoped?.project || project;
-    const activeAreas = Array.isArray(sourceProject.activeAreas) ? sourceProject.activeAreas : [];
-
-    const pushLine = (item: any, source: 'Presupuesto Principal' | 'Gestion por Areas') => {
-      if (isInternalBudgetEstimate(item)) return;
-      if ((source === 'Presupuesto Principal') === activeAreas.includes(item.area)) return;
-      (Array.isArray(item.paymentHistory) ? item.paymentHistory : []).forEach((payment: any, index: number) => {
-        if (payment.method !== 'tercero' || payment.thirdPartyPayerId !== provider.id) return;
-        const reimbursed = (Array.isArray(payment.reimbursements) ? payment.reimbursements : [])
-          .reduce((sum: number, entry: any) => sum + (Number(entry.amount) || 0), 0);
-        const amount = Number(payment.amount) || 0;
-        lines.push({
-          id: `${project.id}-${source}-${item.id}-reintegro-${payment.id || index}`,
-          projectId: project.id, projectName: project.name || 'Sin nombre',
-          area: item.area || 'Sin area', source: 'Reintegro a tercero',
-          description: `Reintegro por ${item.description || 'gasto'}`,
-          total: amount, paid: reimbursed, debt: Math.max(0, amount - reimbursed),
-          paymentDate: item.paymentDate || '',
-          payments: (payment.reimbursements || []).map((entry: any) => ({ id: entry.id, amount: entry.amount, detail: entry.detail || '', date: entry.date, loadedBy: entry.createdByEmail || '' })),
-          invoiceDocuments: [], otherReceiptDocuments: [],
-          paymentReceiptDocuments: getProviderExpenseDocuments({paymentHistory:payment.reimbursements}).paymentReceiptDocuments,
-        });
-      });
-      if (item.providerId !== provider.id) return;
-      const paid = getPaymentTotal(item);
-      const payments = Array.isArray(item.paymentHistory)
-        ? item.paymentHistory.map((payment: any, index: number) => ({
-            id: payment.id || index,
-            amount: Number(payment.amount) || 0,
-            detail: payment.detail || '',
-            date: payment.date || '',
-            loadedBy: payment.createdByName || payment.paidByName || payment.createdByEmail || payment.paidByEmail || '',
-          }))
-        : [];
-      const total = Number(item.total) || 0;
-      lines.push({
-        id: `${project.id}-${source}-${item.id}`,
-        expenseId: item.id, collectionName: source === 'Presupuesto Principal' ? 'budgetItems' : 'areaExpenses',
-        item,
-        projectId: project.id,
-        projectName: project.name || 'Sin nombre',
-        area: item.area || 'Sin area',
-        source,
-        description: item.description || 'Sin descripcion',
-        total,
-        paid,
-        debt: Math.max(0, total - paid),
-        paymentDate: item.paymentDate || '',
-        payments,
-        ...getProviderExpenseDocuments(item),
-      });
-    };
-
-    budget.forEach(item => pushLine(item, 'Presupuesto Principal'));
-    areas.forEach(item => pushLine(item, 'Gestion por Areas'));
+    const sourceProject = { ...project, activeAreas: (scoped?.project || project).activeAreas };
+    budget.forEach(item => lines.push(...providerExpenseLines(item, sourceProject, 'budgetItems', provider.id)));
+    areas.forEach(item => lines.push(...providerExpenseLines(item, sourceProject, 'areaExpenses', provider.id)));
   }));
 
   if (profile.role !== 'admin') await Promise.all(projects.map(async project => {

@@ -4,8 +4,8 @@ import { db } from './firebase';
 import { normalizeEmail, normalizeSearchText } from './identity';
 import { buildAssistantCapabilities } from './assistantCapabilities';
 import type { AssistantProjectContext, AssistantProvider } from './assistantTools';
-import { calculateProjectFinance, getItemTotal, getPaymentTotal, getStandaloneBudgetItems } from './projectFinance';
-import { getReimbursedCents, isThirdPartyPayment } from './reimbursements';
+import { calculateProjectFinance } from './projectFinance';
+import { expensePayableEntries } from './expensePayees';
 import { readAuthorizedProject, readProjectCommercial } from './projectCommercial';
 import { readProjectSummaries, readScopedCash, readScopedProject, readScopedProviders } from './projectScopedData';
 
@@ -184,55 +184,15 @@ export const loadAssistantProjectFinance = async (projectId: string, actor: { ui
     ]);
     const finance = calculateProjectFinance(project, budgetItems, areaExpenses);
     const projectName = String(project.name || 'Proyecto sin nombre');
-    const payableLines: AssistantPayableLine[] = [
-      ...areaExpenses.map((item) => ({
-        id: item.id,
-        projectId,
-        projectName,
+    const payableLines: AssistantPayableLine[] = finance.entries.flatMap(({ item, source }) =>
+      expensePayableEntries(item).map(({ onlyReimbursement, ...line }) => ({
+        ...line, projectId, projectName,
         area: String(item.area || 'Sin area'),
-        providerName: String(item.providerName || ''),
-        description: String(item.description || ''),
-        total: getItemTotal(item),
-        paid: getPaymentTotal(item),
-        debt: Math.max(0, getItemTotal(item) - getPaymentTotal(item)),
-        paymentDate: String(item.paymentDate || ''),
-        source: 'area' as const,
+        providerName: String(line.providerName || ''),
+        paymentDate: String(line.paymentDate || ''),
+        source: onlyReimbursement ? 'reimbursement' : source,
       })),
-      ...getStandaloneBudgetItems(project, budgetItems).map((item: any) => ({
-        id: item.id,
-        projectId,
-        projectName,
-        area: String(item.area || 'Sin area'),
-        providerName: String(item.providerName || ''),
-        description: String(item.description || ''),
-        total: getItemTotal(item),
-        paid: getPaymentTotal(item),
-        debt: Math.max(0, getItemTotal(item) - getPaymentTotal(item)),
-        paymentDate: String(item.paymentDate || ''),
-        source: 'budget' as const,
-      })),
-    ];
-    // Reintegros a terceros: deuda con la persona que adelantó el pago.
-    [...areaExpenses, ...getStandaloneBudgetItems(project, budgetItems)].forEach((item: any) => {
-      (Array.isArray(item.paymentHistory) ? item.paymentHistory : []).forEach((payment: any, index: number) => {
-        if (!isThirdPartyPayment(payment)) return;
-        const total = Number(payment.amount) || 0;
-        const paid = getReimbursedCents(payment) / 100;
-        payableLines.push({
-          id: `${item.id}-reintegro-${payment.id || index}`,
-          projectId,
-          projectName,
-          area: String(item.area || 'Sin area'),
-          providerName: String(payment.thirdPartyPayerName || 'Persona sin identificar'),
-          description: `Reintegro por ${item.description || 'gasto'}`,
-          total,
-          paid,
-          debt: Math.max(0, total - paid),
-          paymentDate: String(payment.date || ''),
-          source: 'reimbursement',
-        });
-      });
-    });
+    );
     return {
       projectId,
       name: projectName,
