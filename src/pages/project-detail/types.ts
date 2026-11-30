@@ -71,6 +71,7 @@ export interface BudgetItem {
 }
 
 export interface AreaExpense extends Omit<BudgetItem, 'order'> {
+  invoiceIntakeSource?: 'ai';
   hasSharedExpensePayments?: boolean;
   subcategory?: string;
   order?: number;

@@ -8,6 +8,7 @@ const { projectFinanceAccess, linkedAllocation } = require('./projectFinanceAcce
 const { createOwnPaymentCorrection } = require('./ownPaymentCorrection');
 const { distinctInvoiceExpenseCount } = require('./providerInvoiceMetadata');
 const { createRemoveExpenseInvoiceFile } = require('./removeExpenseInvoiceFile');
+const { parseAiInvoiceIntake, resolveAiInvoiceExpense } = require('./aiInvoiceIntake');
 const { activeRecordAllocations } = require('./providerFinanceAllocations');
 const { createDeleteUnpaidAreaExpense } = require('./deleteUnpaidAreaExpense');
 const { createDetachProviderInvite } = require('./detachProviderInvite');
@@ -34,7 +35,7 @@ const projectIndex = records => ({
   managedAreas: [...new Set(Object.values(records).flat().filter(row => row.collectionName === 'areaExpenses').map(row => row.area))],
   budgetAreas: [...new Set(Object.values(records).flat().filter(row => row.collectionName === 'budgetItems').map(row => row.area))],
 });
-function normalizeRecord(input) {
+function normalizeRecord(input, intake = null) {
   if (!['invoice', 'payment', 'other'].includes(input.kind)) fail('Tipo de comprobante inválido.');
   const documentOnly = input.documentOnly === true;
   if (documentOnly && input.kind === 'payment') fail('El pago requiere su carga habitual.');
@@ -73,6 +74,8 @@ function normalizeRecord(input) {
   if (result.allocations.some(row => !['areaExpenses', 'budgetItems'].includes(row.collectionName) || row.amountCents <= 0)) fail('Aplicación inválida.');
   result.netArsCents = Math.round(result.netCents * result.exchangeRate);
   if (!Number.isSafeInteger(result.netArsCents)) fail('El importe convertido supera el límite permitido.');
+  if (intake?.mode === 'new') result.allocations = [{ projectId: intake.projectId, collectionName: intake.collectionName,
+    itemId: intake.itemId, amountCents: result.netArsCents, invoiceId: '' }];
   if (input.kind !== 'other') {
     if (!result.allocations.length || result.netArsCents <= 0
       || result.allocations.reduce((sum, row) => sum + row.amountCents, 0) !== result.netArsCents) fail('Las aplicaciones deben sumar exactamente el neto aplicado en pesos.');
@@ -293,20 +296,34 @@ function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, buc
       });
     }
     if (input.action !== 'create') fail('Acción desconocida.');
-    const record = normalizeRecord(input);
+    const intake = parseAiInvoiceIntake(input, recordId);
+    const allowedAiActor = profile => profile?.role === 'admin' && require('./teamWorkAccess').hasTeamWorkAccess(profile)
+      && String(profile.email || '').trim().toLowerCase() === actor.email;
+    if (intake && (request.auth.token.email_verified !== true || !allowedAiActor(user.data())))
+      throw new HttpsError('permission-denied', 'La carga asistida requiere una cuenta de Administración verificada.');
+    const record = normalizeRecord(input, intake);
+    if (intake) record.intakeSource = 'ai';
     if (record.kind === 'payment' && record.method === 'cash') assertGeneralCash();
-    const fingerprint = createHash('sha256').update(JSON.stringify({ ...record, filePath: input.file?.path || '' })).digest('hex');
+    const fingerprint = createHash('sha256').update(JSON.stringify({ ...record,
+      ...(intake ? { aiIntake: intake, aiActor: actor } : {}), filePath: input.file?.path || '' })).digest('hex');
     // Uploads are immutable once committed. Only the caller's staging path is accepted.
-    const file = input.file ? await verifyFile(record.providerId, recordId, input.file, { hash: record.documentOnly === true }) : null;
+    const requiresFileHash = record.documentOnly === true || Boolean(intake);
+    const file = input.file ? await verifyFile(record.providerId, recordId, input.file, { hash: requiresFileHash }) : null;
     if (record.kind !== 'payment' && !file) fail('Adjuntá el documento original.');
-    if (record.documentOnly && !/^[a-f0-9]{64}$/.test(file?.sha256 || '')) fail('No se pudo verificar el archivo original.');
+    if (requiresFileHash && !/^[a-f0-9]{64}$/.test(file?.sha256 || '')) fail('No se pudo verificar el archivo original.');
     if (record.documentOnly) record.title = file.fileName;
     const documentKeyRef = record.documentOnly ? db.doc(`providerDocumentKeys/${createHash('sha256').update([record.providerId, record.kind, file.sha256].join('|')).digest('hex')}`) : null;
     return db.runTransaction(async tx => {
+      if (intake && !allowedAiActor((await tx.get(user.ref)).data()))
+        throw new HttpsError('permission-denied', 'La carga asistida requiere una cuenta de Administración verificada.');
+      const response = (saved, status) => ({ id: recordId, status, ...(intake ? {
+        createdExpense: saved.aiExpenseCreated === true,
+        targets: activeRecordAllocations(saved).map(({ projectId, collectionName, itemId }) => ({ projectId, collectionName, itemId })),
+      } : {}) });
       const existing = await tx.get(recordRef);
       if (existing.exists) {
         if (existing.data().fingerprint !== fingerprint) fail('El intento anterior tiene otros datos. Actualizá la ficha.');
-        return { id: recordId, status: existing.data().status };
+        return response(existing.data(), existing.data().status);
       }
       const provider = await tx.get(db.doc(`providers/${record.providerId}`));
       if (!provider.exists) fail('No existe el proveedor.');
@@ -331,21 +348,24 @@ function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, buc
         const original = await tx.get(db.doc(`providerFinancialRecords/${previousPayment.data().recordId}`));
         if (original.data()?.status !== 'cancelled') fail('Esta referencia de pago ya está registrada en esa cuenta.');
       }
-      const refs = record.allocations.map(row => db.doc(`projects/${key(row)}`));
-      const rows = await Promise.all(refs.map(ref => tx.get(ref)));
       const projectIds = [...new Set(record.allocations.map(row => row.projectId))];
       const projects = await Promise.all(projectIds.map(value => tx.get(db.doc(`projects/${value}`))));
       const indices = await Promise.all(projectIds.map(value => tx.get(db.doc(`providerFinanceProjectIndex/${value}`))));
       const projectMap = new Map(projects.map(snapshot => [snapshot.id, snapshot.data()]));
-      const invoiceIds = [...new Set(record.allocations.map(row => row.invoiceId).filter(Boolean))];
+      const planned = intake?.mode === 'new' ? await resolveAiInvoiceExpense({ tx, root: projects[0].ref,
+        project: projects[0].data(), record, intake, provider: provider.data(), actor, now }) : null;
+      const requestedAllocations = record.allocations;
+      const refs = requestedAllocations.map(row => db.doc(`projects/${key(row)}`));
+      const rows = planned ? [] : await Promise.all(refs.map(ref => tx.get(ref)));
+      const invoiceIds = [...new Set(requestedAllocations.map(row => row.invoiceId).filter(Boolean))];
       const invoices = await Promise.all(invoiceIds.map(value => tx.get(db.doc(`providerFinancialRecords/${value}`))));
       const invoiceMap = new Map(invoices.map(snapshot => [snapshot.id, snapshot.data()]));
-      const allocations = record.allocations.map((allocation, index) => {
-        const expense = rows[index].data(), project = projectMap.get(allocation.projectId);
+      const allocations = requestedAllocations.map((allocation, index) => {
+        const expense = planned?.expense || rows[index]?.data(), project = projectMap.get(allocation.projectId);
         if (!expense || !project || expense.providerId !== record.providerId) fail('El proveedor o el gasto cambió. Volvé a cargar la ficha.');
         if (isInternalBudgetEstimate(expense)) fail('Esta fila es una estimación interna de presupuesto; no admite facturas ni pagos a proveedor.');
         if (expense.thirdPartyPayoutRequired && ['invoice', 'payment'].includes(record.kind) && !authorization) fail('Este trabajo requiere la declaración firmada y vigente del tercero y su cuenta de cobro.');
-        const active = list(project.activeAreas).includes(expense.area);
+        const active = list(planned?.projectPatch?.activeAreas || project.activeAreas).includes(expense.area);
         if ((allocation.collectionName === 'areaExpenses') !== active) fail('El gasto ya no pertenece a la gestión activa del proyecto.');
         if (allocation.amountCents > cents(expense.total)) fail('La aplicación supera el costo del gasto.');
         if (record.kind === 'payment' && allocation.amountCents + paid(expense) > cents(expense.total)) fail('El pago supera el saldo actual de un gasto.');
@@ -363,7 +383,7 @@ function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, buc
         return { ...allocation, area: text(expense.area), projectName: text(project.name), projectCode: text(project.projectCode), description: text(expense.description) };
       });
       allocations.forEach((allocation, index) => {
-        const expense = rows[index].data();
+        const expense = planned?.expense || rows[index].data();
         const updates = { updatedAt: now };
         if (record.kind === 'payment') {
           const payment = {
@@ -382,12 +402,20 @@ function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, buc
           updates[field] = [...list(expense[field]), { id: recordId, amountCents: allocation.amountCents, number: record.number, title: record.documentOnly ? file.fileName : record.notes || record.number, issuerName: record.issuerName, issuerCuit: record.issuerCuit,
             ...(authorization ? { thirdPartyAuthorizationId: record.thirdPartyAuthorizationId, payeeAccount: authorization.party.cbu || authorization.party.alias } : {}) }];
         }
-        tx.update(refs[index], updates);
+        if (planned?.expense) tx.create(planned.ref, { ...expense, ...updates });
+        else tx.update(refs[index], updates);
         tx.set(db.doc(`projects/${allocation.projectId}/activityLog/${recordId}-${allocation.itemId}`), {
           action: 'shared_supplier_record_created', recordId, kind: record.kind, itemId: allocation.itemId,
           collectionName: allocation.collectionName, amount: allocation.amountCents / 100, actor, createdAt: now,
+          ...(intake ? { intakeSource: 'ai', aiExpenseCreated: Boolean(planned?.expense) } : {}),
         });
       });
+      if (planned?.projectPatch) {
+        tx.update(projects[0].ref, planned.projectPatch);
+        for (const lead of planned.grants) tx.update(lead.ref, {
+          allowedCategories: [...list(lead.data().allowedCategories), planned.expense.area], updatedAt: now,
+        });
+      }
       invoices.forEach(snapshot => tx.update(snapshot.ref, {
         settlements: { ...(snapshot.data().settlements || {}), [recordId]: allocations.filter(row => row.invoiceId === snapshot.id) }, updatedAt: now,
       }));
@@ -399,7 +427,10 @@ function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, buc
           fromUserEmail: actor.email, fromUserName: actor.email, createdBy: actor.uid, createdByEmail: actor.email, createdAt: now,
         });
       }
-      tx.create(recordRef, { ...record, ...(authorization?{thirdPartyAuthorization:authorization}:{}), allocations, file, fingerprint, status: 'active', settlements: {}, createdBy: actor, createdAt: now, updatedAt: now });
+      const saved = { ...record, ...(authorization?{thirdPartyAuthorization:authorization}:{}), allocations, file, fingerprint,
+        ...(intake ? { aiExpenseCreated: Boolean(planned?.expense) } : {}),
+        status: 'active', settlements: {}, createdBy: actor, createdAt: now, updatedAt: now };
+      tx.create(recordRef, saved);
       tx.set(db.doc(`providerFinanceProviderIndex/${record.providerId}`), { updatedAt: now });
       indices.forEach(snapshot => tx.set(snapshot.ref, {
         ...projectIndex({ ...(snapshot.data()?.records || {}), [recordId]: allocations.filter(row => row.projectId === snapshot.id).map(row => ({ area: row.area, collectionName: row.collectionName })) }), updatedAt: now,
@@ -407,7 +438,7 @@ function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, buc
       if (fiscalRef) tx.set(fiscalRef, { recordId, previousRecordId: fiscal?.data()?.recordId || '', createdAt: now });
       if (paymentKeyRef) tx.set(paymentKeyRef, { recordId, previousRecordId: previousPayment?.data()?.recordId || '', createdAt: now });
       if (documentKeyRef) tx.set(documentKeyRef, { recordId, previousRecordId: previousDocument?.data()?.recordId || '', createdAt: now });
-      return { id: recordId, status: 'active' };
+      return response(saved, 'active');
     });
   };
 }

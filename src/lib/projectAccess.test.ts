@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  AI_INVOICE_REVIEW_AREA,
   canEditExistingPayment,
   canEditProjectArea,
   canEditProjectSubcategory,
@@ -11,7 +12,16 @@ import {
   toggleProjectAreaAccess,
   toggleProjectSubcategoryAccess,
   normalizeAllowedTabs,
+  getDefaultCollaboratorPermissions,
 } from './projectAccess';
+
+test('la bandeja de facturas se agrega por defecto a Producción en el proyecto habilitado', () => {
+  const areas = [AI_INVOICE_REVIEW_AREA, 'Arte'];
+  assert.deepEqual(getDefaultCollaboratorPermissions('jefe_produccion', areas, ['Arte'], true).allowedCategories, ['Arte', AI_INVOICE_REVIEW_AREA]);
+  assert.deepEqual(getDefaultCollaboratorPermissions('jefe_produccion', ['Arte'], ['Arte'], false).allowedCategories, ['Arte']);
+  assert.deepEqual(getDefaultCollaboratorPermissions('jefe_area', areas, [], true).allowedCategories, ['Arte']);
+  assert.deepEqual(getDefaultCollaboratorPermissions('jefe_area', areas, [AI_INVOICE_REVIEW_AREA], true).allowedCategories, [AI_INVOICE_REVIEW_AREA]);
+});
 
 test('organizar subcategorías depende de edición de la categoría, sin exigir rol admin', () => {
   const editor = { role: 'jefe_area', allowedCategories: ['Arte', 'Campo'], allowedTabs: ['areas'], canEditBudgetAreas: true };

@@ -229,5 +229,7 @@ try {
   await testExpenseInvoiceControls({ db, env, call });
   const { testDeleteUnpaidAreaExpense } = await import('./deleteUnpaidAreaExpense.flow.mjs');
   await testDeleteUnpaidAreaExpense({ db, admin, call, env });
+  const { testAiInvoiceIntake } = await import('./aiInvoiceIntake.flow.mjs');
+  await testAiInvoiceIntake({ db, call, adminRequest: request });
   console.log('Shared provider finance: exact applications, idempotency, concurrent payments, cancellation, single cash outflow and private immutable files verified.');
 } finally { await env.cleanup(); await app.delete(); }

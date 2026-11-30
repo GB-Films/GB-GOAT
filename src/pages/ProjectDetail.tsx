@@ -101,6 +101,7 @@ import {
   canOrganizeProjectArea,
   canOrganizeProjectSubcategory,
   getDefaultCollaboratorPermissions,
+  AI_INVOICE_REVIEW_AREA,
   normalizeAllowedTabs,
   normalizeProjectRole,
 } from '../lib/projectAccess';
@@ -742,6 +743,7 @@ export default function ProjectDetail() {
   const [clients, setClients] = useState<any[]>([]);
   const [categories, setCategories] = useState<string[]>(BUDGET_AREAS);
   const [categoryBudgetDraft, setCategoryBudgetDraft] = useState<{ create: boolean; area: string; amount: number | null } | null>(null);
+  const [invoiceMove, setInvoiceMove] = useState<{ scope: string; itemId: string; area: string; subcategory: string } | null>(null);
   const [activeAreas, setActiveAreas] = useState<string[]>([]);
   const [collapsedBudgetCategories, setCollapsedBudgetCategories] = useProjectWorkingView<Record<string, boolean>>(user?.uid, id, 'budget.collapsed', {});
   const [collapsedAreas, setCollapsedAreas] = useProjectWorkingView<Record<string, boolean>>(user?.uid, id, 'areas.collapsed', {});
@@ -2374,10 +2376,10 @@ export default function ProjectDetail() {
   };
 
   const moveAreaExpense = async (expense: AreaExpense, nextArea: string, nextSubcategory: string, beforeExpenseId?: string) => {
-    if (!id || !expense?.id || beforeExpenseId === expense.id || isSavingAreaStructure) return;
+    if (!id || !expense?.id || beforeExpenseId === expense.id || isSavingAreaStructure) return false;
     const sourceArea = expense.area, sourceSubcategory = cleanAreaExpenseSubcategory(expense.subcategory);
     const targetArea = nextArea || sourceArea, targetSubcategory = cleanAreaExpenseSubcategory(nextSubcategory);
-    if (!canEditAreaExpense(expense) || !canEditAreaSubcategory(targetArea, targetSubcategory)) return;
+    if (!canEditAreaExpense(expense) || !canEditAreaSubcategory(targetArea, targetSubcategory)) return false;
     const budgetWarning = getAreaExpenseBudgetWarning(targetArea, Number(expense.total) || 0, expense.id);
     const scope = loadScope;
     setIsSavingAreaStructure(true);
@@ -2390,11 +2392,13 @@ export default function ProjectDetail() {
     try {
       await changeAreaStructure({ kind: 'expense', itemId: expense.id, fromArea: sourceArea, fromSubcategory: sourceSubcategory,
         targetArea, targetSubcategory, ...(beforeExpenseId ? { beforeExpenseId } : {}) });
-      if (structureScope.current !== scope) return;
+      if (structureScope.current !== scope) return false;
       if (budgetWarning && (sourceArea !== targetArea || sourceSubcategory !== targetSubcategory)) showExpenseConfirmation(budgetWarning, 'warning');
+      return true;
     } catch (error) {
       console.error('Error moving area expense:', error);
       if (structureScope.current === scope) alert(areaStructureErrorMessage(error));
+      return false;
     } finally {
       if (structureScope.current === scope) { setPendingAreaMove(null); setIsSavingAreaStructure(false); }
     }
@@ -3881,6 +3885,22 @@ export default function ProjectDetail() {
     && canEditArea(area)
   );
   const canEditAreaExpense = (expense?: any | null) => canEditAreaSubcategory(expense?.area, expense?.subcategory);
+  const invoiceMoveTargets = activeAreas.flatMap(area => {
+    if (area === AI_INVOICE_REVIEW_AREA) return [];
+    const subcategories = [...new Set(['', ...(areaExpenseSubcategoriesByArea[area] || []).map(cleanAreaExpenseSubcategory)])]
+      .filter(subcategory => canEditAreaSubcategory(area, subcategory));
+    return subcategories.length ? [{ area, subcategories }] : [];
+  });
+  const invoiceMoveRow = invoiceMove?.scope === loadScope ? areaExpenses.find(item => item.id === invoiceMove.itemId
+    && item.area === AI_INVOICE_REVIEW_AREA && item.invoiceIntakeSource === 'ai' && canEditAreaExpense(item)) : undefined;
+  const renderInvoiceMove = (item: AreaExpense) => item.area === AI_INVOICE_REVIEW_AREA && item.invoiceIntakeSource === 'ai'
+    && canEditAreaExpense(item) && invoiceMoveTargets.length > 0 && (
+      <button type="button" disabled={isSavingAreaStructure}
+        onClick={() => setInvoiceMove({ scope: loadScope, itemId: item.id, area: '', subcategory: '' })}
+        className="rounded border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:border-indigo-400 hover:text-indigo-700 disabled:opacity-50">
+        Mover gasto
+      </button>
+    );
   const areaExpenseDetailsBlock = (expense: AreaExpense, amount = false) => {
     if (!canEditAreaExpense(expense)) return 'Tu cuenta tiene acceso de sólo lectura para esta fila.';
     if (!isProjectAdmin) return canEditScopedExpenseDetails(expense, user?.uid || '', currentUserEmail)
@@ -5121,13 +5141,17 @@ export default function ProjectDetail() {
     if (!isProjectAdmin && newCollaboratorRole === 'admin') return;
 
     const email = normalizeEmail(selectedUser.email);
+    const invoiceReviewEnabled = project?.aiInvoiceReviewEnabled === true && activeAreas.includes(AI_INVOICE_REVIEW_AREA);
+    const defaultsAreas = newCollaboratorRole === 'jefe_area' && invoiceReviewEnabled
+      ? assignableAreaOptions.filter(area => area !== AI_INVOICE_REVIEW_AREA) : assignableAreaOptions;
     const selectedCategories = newCollaboratorRole === 'admin'
       ? categories
       : newCollaboratorCategories.length
         ? newCollaboratorCategories
-        : [activeAreas.find((area) => assignableAreaOptions.includes(area)) || assignableAreaOptions[0]].filter(Boolean);
+        : [activeAreas.find((area) => defaultsAreas.includes(area)) || defaultsAreas[0]].filter(Boolean);
     if (!isProjectAdmin && selectedCategories.some((category) => !assignableAreaOptions.includes(category))) return;
-    const defaults = getDefaultCollaboratorPermissions(newCollaboratorRole, assignableAreaOptions.length ? assignableAreaOptions : categories, selectedCategories);
+    const defaults = getDefaultCollaboratorPermissions(newCollaboratorRole, assignableAreaOptions.length ? assignableAreaOptions : categories,
+      selectedCategories, invoiceReviewEnabled);
 
     const newCol: Collaborator = {
       uid: selectedUser.uid || selectedUser.id,
@@ -5176,18 +5200,17 @@ export default function ProjectDetail() {
   const updateCollaboratorRole = async (col: Collaborator, role: Collaborator['role']) => {
     if (!id || !isProjectAdmin) return;
 
-    const defaults = getDefaultCollaboratorPermissions(
-      role,
-      isProjectAdmin ? categories : assignableAreaOptions,
-      col.allowedCategories?.length
-        ? col.allowedCategories.filter((category) => isProjectAdmin || assignableAreaOptions.includes(category))
-        : [activeAreas.find((area) => assignableAreaOptions.includes(area)) || assignableAreaOptions[0] || categories[0]].filter(Boolean)
-    );
+    const invoiceReviewEnabled = project?.aiInvoiceReviewEnabled === true && activeAreas.includes(AI_INVOICE_REVIEW_AREA);
+    const keepArea = (area: string) => !invoiceReviewEnabled || role !== 'jefe_area' || area !== AI_INVOICE_REVIEW_AREA;
+    const previousAreas = safeArray(col.allowedCategories).filter(keepArea);
+    const defaults = getDefaultCollaboratorPermissions(role, categories,
+      previousAreas.length ? previousAreas : [activeAreas.find(area => categories.includes(area) && keepArea(area)) || categories.find(keepArea)].filter(Boolean) as string[],
+      invoiceReviewEnabled);
     const updates: Partial<Collaborator> = {
       role,
       ...defaults,
-      allowedSubcategories: role === 'admin' ? [] : safeArray(col.allowedSubcategories),
-      excludedSubcategories: role === 'admin' ? [] : safeArray(col.excludedSubcategories),
+      allowedSubcategories: role === 'admin' ? [] : safeArray(col.allowedSubcategories).filter(key => keepArea(areaFromSubcategoryKey(key))),
+      excludedSubcategories: role === 'admin' ? [] : safeArray(col.excludedSubcategories).filter(key => keepArea(areaFromSubcategoryKey(key))),
       updatedAt: serverTimestamp(),
     };
 
@@ -5438,6 +5461,39 @@ export default function ProjectDetail() {
           <p className="text-xs text-slate-400">Las fechas se guardan al elegirlas; la locación al salir del campo.</p>
           {isSavingLocation && <p className="text-xs text-slate-500">Guardando locación…</p>}
         </div>
+      </ProjectDialog>}
+      {invoiceMove && invoiceMoveRow && <ProjectDialog title="Mover gasto" onClose={() => { if (!isSavingAreaStructure) setInvoiceMove(null); }}>
+        <p className="mb-4 text-sm text-slate-600">{invoiceMoveRow.description}</p>
+        <form className="space-y-3" onSubmit={async event => {
+          event.preventDefault();
+          const target = invoiceMoveTargets.find(option => option.area === invoiceMove.area);
+          if (target?.subcategories.includes(invoiceMove.subcategory)
+            && await moveAreaExpense(invoiceMoveRow, target.area, invoiceMove.subcategory)) setInvoiceMove(null);
+        }}>
+          <label className="block text-sm font-medium">Área de destino
+            <select required value={invoiceMove.area} disabled={isSavingAreaStructure}
+              className="mt-1 block w-full rounded-lg border border-slate-200 px-3 py-2"
+              onChange={event => {
+                const area = event.target.value;
+                setInvoiceMove({ ...invoiceMove, area, subcategory: invoiceMoveTargets.find(option => option.area === area)?.subcategories[0] || '' });
+              }}>
+              <option value="">Elegí un área</option>
+              {invoiceMoveTargets.map(({ area }) => <option key={area} value={area}>{area}</option>)}
+            </select>
+          </label>
+          {invoiceMove.area && <label className="block text-sm font-medium">Subcategoría
+            <select value={invoiceMove.subcategory} disabled={isSavingAreaStructure}
+              className="mt-1 block w-full rounded-lg border border-slate-200 px-3 py-2"
+              onChange={event => setInvoiceMove({ ...invoiceMove, subcategory: event.target.value })}>
+              {invoiceMoveTargets.find(option => option.area === invoiceMove.area)?.subcategories.map(subcategory =>
+                <option key={subcategory} value={subcategory}>{subcategory || 'Sin subcategoría'}</option>)}
+            </select>
+          </label>}
+          <button type="submit" disabled={!invoiceMove.area || isSavingAreaStructure}
+            className="rounded-lg bg-slate-950 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+            {isSavingAreaStructure ? 'Moviendo…' : 'Mover gasto'}
+          </button>
+        </form>
       </ProjectDialog>}
 
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white/95 shadow-[0_10px_28px_rgba(15,23,42,0.10)] ring-1 ring-white backdrop-blur-sm sm:rounded-2xl sm:shadow-[0_16px_45px_rgba(15,23,42,0.12)]">
@@ -6758,6 +6814,7 @@ export default function ProjectDetail() {
                                       {renderPaymentScheduleCell(item, 'areaExpenses', !canEditPaymentDateForItem(item, 'areaExpenses'))}
                                     </div>
                                     {renderMobileExpenseDocuments(item, 'areaExpenses')}
+                                    {renderInvoiceMove(item)}
 
                                     <button
                                       type="button"
@@ -7035,6 +7092,7 @@ export default function ProjectDetail() {
                                   readOnlyReason={isProjectAdmin ? undefined : areaExpenseDetailsBlock(item)}
                                 />
                               </div>
+                              {renderInvoiceMove(item)}
                             </div>
                             <div>
                               <BudgetRowCell 

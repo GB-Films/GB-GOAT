@@ -206,6 +206,44 @@ entrega los bytes; no se distribuyen tokens de descarga ni se amplía CORS del b
 
 Un colaborador con permiso de edición en el área puede corregir importe, fecha, detalle y adjunto de un pago propio mediante `correctOwnPayment`. El servidor verifica UID y correo del autor, saldo vivo del gasto y de la caja asignada, concurrencia y archivo del mismo pago. Mantiene el origen de caja y la identidad del pago, guarda el antes/después y conserva los demás pagos. No permite corregir pagos ajenos, aplicaciones compartidas, alterar reintegros ni borrar pagos; los cambios administrativos de origen de caja y anulaciones conservan su circuito.
 
+## Facturas cargadas con asistencia de IA
+
+El operador de Administración usa la operación nativa `manageProviderFinance`
+(`action: 'create'`, `kind: 'invoice'`) con el original en la ruta habitual.
+La carga conserva la clave fiscal, valida el original y guarda su SHA-256.
+
+- Si el trabajo ya existe, enviar `aiIntake: { mode: 'existing' }` y las
+  `allocations` de las filas respaldadas. Cada fila conserva su categoría,
+  importe, pagos y permisos. Un original legado ya adjunto conserva el
+  circuito habitual de revisión antes de reemplazarlo.
+- Si es un gasto nuevo, usar `aiIntake: { mode: 'new', projectId, description }`
+  sin aplicaciones. Se crea una sola fila en **Facturas IA por revisar**, en el
+  proyecto indicado. Su costo es el neto aplicado en pesos, con cantidad uno.
+- Si existe un gasto del mismo proveedor con el mismo concepto o importe, el
+  servidor devuelve `AI_INVOICE_REVIEW_CANDIDATES` sin escribir. Si corresponde
+  a una fila existente, el operador indica esa fila. Si corresponde a otro
+  trabajo o período, el operador puede confirmar el gasto distinto reenviando
+  `aiIntake.reviewedCandidates` con el valor `candidateReview` de la revisión.
+  Si las filas cambian, se vuelve a pedir la revisión. Una coincidencia fiscal
+  exacta conserva el bloqueo de duplicados.
+
+La operación devuelve `createdExpense` y `targets` para verificar el resultado
+o recuperar un intento. El operador identifica el proyecto y confirma los
+datos fiscales, la fila y la cotización cuando corresponda. La entrada nativa
+usa ARS o USD con cotización explícita. Las facturas que requieren un tercero
+se vinculan a trabajos existentes con su autorización vigente.
+
+La categoría se crea en el primer ingreso nuevo del proyecto. Los jefes de
+Producción asignados reciben acceso a esa categoría, conservando sus permisos
+vigentes de pestaña y edición. Los jefes de Área pueden recibir permiso explícito
+en el proyecto. El botón **Mover gasto** usa la misma transacción que el arrastre,
+que valida edición en origen y destino y conserva la identidad de la fila.
+La herramienta `adjuntar_factura` del asistente de GOAT usa una fila existente.
+
+Publicar primero `manageProviderFinance` y después la web. El operador de carga
+asistida debe usar `aiIntake` en su llamada al validador vigente para activar el
+flujo. Las cargas manuales conservan su pedido habitual.
+
 ## Verificación y publicación
 
 ```sh
