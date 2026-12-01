@@ -7,6 +7,14 @@ export function projectAttachmentHref(value: string | undefined) {
   return !value || value.startsWith('goat-file:') || legacyProjectAttachment(value, firebaseConfig.storageBucket) ? '#' : value;
 }
 
+export function projectAttachmentRequest(url: string): Record<string, unknown> | null {
+  if (url.startsWith('goat-file:')) {
+    return { ...JSON.parse(decodeURIComponent(url.slice('goat-file:'.length))), action: 'projectScopedAttachment' };
+  }
+  const legacy = legacyProjectAttachment(url, firebaseConfig.storageBucket);
+  return legacy ? { ...legacy, action: 'projectAdminAttachment' } : null;
+}
+
 export function handleProjectAttachmentLink(event: { preventDefault: () => void }, url: unknown) {
   if (typeof url !== 'string') return false;
   const scoped = url.startsWith('goat-file:');
@@ -14,9 +22,7 @@ export function handleProjectAttachmentLink(event: { preventDefault: () => void 
   if (!scoped && !legacy) return false;
   event.preventDefault();
   void Promise.resolve().then(async () => {
-    const input = legacy ? { ...legacy, action: 'projectAdminAttachment' }
-      : { ...JSON.parse(decodeURIComponent(url.slice('goat-file:'.length))), action: 'projectScopedAttachment' };
-    const file = await providerFinanceRequest(input);
+    const file = await providerFinanceRequest(projectAttachmentRequest(url)!);
     downloadPortalFile(file as Parameters<typeof downloadPortalFile>[0]);
   }).catch(error => window.alert(error.message || 'No se pudo abrir este comprobante.'));
   return true;

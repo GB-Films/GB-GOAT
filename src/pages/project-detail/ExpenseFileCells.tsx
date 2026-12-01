@@ -1,11 +1,12 @@
-import { handlePortalInvoiceLink, projectAttachmentHref, handleProjectAttachmentLink } from '../../lib/portalInvoiceLink';
+import { projectAttachmentHref, handleProjectAttachmentLink } from '../../lib/portalInvoiceLink';
 import React, { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { FileText, Link as LinkIcon, Paperclip, Plus, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { getExpenseInvoices, getInvoiceDocumentKey, type ExpenseInvoiceDocument } from '../../lib/invoices';
 import { ProviderProfileButton } from '../../components/ProviderProfileButton';
 import { SharedExpenseInvoices } from '../../components/SharedExpenseInvoices';
+import { InvoicePreviewButton } from './InvoicePreviewButton';
+import { ProjectDialog } from './ProjectDialog';
 import type { ProjectDocumentScope } from '../../lib/providerFinance';
 import { sharedInvoiceReferences } from '../../lib/sharedExpenseInvoices';
 
@@ -67,15 +68,14 @@ export function ExpenseInvoiceCell({
       {invoiceCount === 1 && sharedInvoices.length > 0 && <SharedExpenseInvoices item={item} scope={scope} canRemove={canRemove} busy={uploadingInvoice} onRemove={onRemoveSharedInvoice} />}
       {invoiceCount === 1 && singleInvoice ? (
         <>
-          <a
-            href={projectAttachmentHref(singleInvoice.url || '#')} onClick={e=>handlePortalInvoiceLink(e,singleInvoice)}
-            target="_blank"
-            rel="noreferrer"
+          <InvoicePreviewButton
+            source={{ invoice: singleInvoice, scope }}
+            label={item.thirdPartyPayoutRequired ? 'Ver factura de tercero' : 'Ver factura'}
             className={cn('flex h-7 w-7 shrink-0 items-center justify-center rounded border transition-all', invoiceColors)}
-            title={`${item.thirdPartyPayoutRequired ? 'Factura de tercero · ' : ''}${singleInvoice.fileName || singleInvoice.originalFileName || 'Ver factura'}`}
+            title={`${item.thirdPartyPayoutRequired ? 'Factura de tercero · ' : ''}${singleInvoice.originalFileName || singleInvoice.fileName || 'Ver factura'}`}
           >
-            <FileText className="h-3.5 w-3.5" />
-          </a>
+            <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+          </InvoicePreviewButton>
           {canRemove && (
             <button
               type="button"
@@ -94,6 +94,7 @@ export function ExpenseInvoiceCell({
           onClick={() => setShowInvoiceList(true)}
           className={cn('relative flex h-7 min-w-8 shrink-0 items-center justify-center gap-1 rounded border px-1.5 transition-all', invoiceColors)}
           title={`Ver ${invoiceCount} facturas`}
+          aria-haspopup="dialog"
         >
           <FileText className="h-3.5 w-3.5" />
           <span className="text-[9px] font-black">{invoiceCount}</span>
@@ -138,59 +139,41 @@ export function ExpenseInvoiceCell({
       )}
       </div>
 
-      {showInvoiceList && invoiceCount > 1 && createPortal((
-        <div
-          className="fixed inset-0 z-[520] flex items-center justify-center bg-black/45 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Facturas del gasto"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setShowInvoiceList(false);
-          }}
-        >
-          <div className="w-full max-w-2xl overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
-              <div>
-                <h3 className="text-sm font-black text-slate-900">Facturas del gasto</h3>
-                <p className="mt-0.5 text-[10px] font-bold uppercase tracking-widest text-slate-400">{invoiceCount} documentos cargados</p>
-              </div>
-              <button type="button" onClick={() => setShowInvoiceList(false)} className="rounded p-2 text-slate-400 hover:bg-slate-100 hover:text-black" title="Cerrar">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="max-h-[65vh] divide-y divide-slate-100 overflow-y-auto">
-              {sharedInvoices.length > 0 && <div className="flex flex-wrap gap-4 px-5 py-4"><SharedExpenseInvoices item={item} scope={scope} canRemove={canRemove} busy={uploadingInvoice} onRemove={onRemoveSharedInvoice} showNames /></div>}
-              {invoices.map((invoice, index) => (
-                <div key={getInvoiceDocumentKey(invoice) || index} className="flex items-center gap-3 px-5 py-4">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
-                    <FileText className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs font-black text-slate-900">{invoice.originalFileName || invoice.fileName || `Factura ${index + 1}`}</div>
-                    <div className="mt-1 text-[9px] font-bold uppercase tracking-widest text-slate-400">
-                      {invoice.contentType || 'Documento'}{invoice.size ? ` · ${Math.ceil(invoice.size / 1024)} KB` : ''}
-                    </div>
-                  </div>
-                  <a href={projectAttachmentHref(invoice.url || '#')} onClick={e=>handlePortalInvoiceLink(e,invoice)} target="_blank" rel="noreferrer" className="rounded border border-emerald-100 bg-emerald-50 px-3 py-2 text-[9px] font-black uppercase tracking-widest text-emerald-700 hover:bg-emerald-600 hover:text-white">
-                    Abrir
-                  </a>
-                  {canRemove && (
-                    <button
-                      type="button"
-                      disabled={uploadingInvoice}
-                      onClick={() => onRemoveInvoice(invoice)}
-                      className="rounded border border-red-100 bg-red-50 p-2 text-red-600 hover:bg-red-600 hover:text-white disabled:opacity-40"
-                      title="Quitar factura"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  )}
+      {showInvoiceList && invoiceCount > 1 && (
+        <ProjectDialog title="Facturas del gasto" onClose={() => setShowInvoiceList(false)}>
+          <div className="max-h-[65dvh] divide-y divide-slate-100 overflow-y-auto">
+            {sharedInvoices.length > 0 && <div className="flex flex-wrap gap-4 px-5 py-4"><SharedExpenseInvoices item={item} scope={scope} canRemove={canRemove} busy={uploadingInvoice} onRemove={onRemoveSharedInvoice} showNames /></div>}
+            {invoices.map((invoice, index) => (
+              <div key={getInvoiceDocumentKey(invoice) || index} className="flex items-center gap-3 px-5 py-4">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
+                  <FileText className="h-4 w-4" />
                 </div>
-              ))}
-            </div>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-xs font-black text-slate-900">{invoice.originalFileName || invoice.fileName || `Factura ${index + 1}`}</div>
+                  <div className="mt-1 text-[9px] font-bold uppercase tracking-widest text-slate-400">
+                    {invoice.contentType || 'Documento'}{invoice.size ? ` · ${Math.ceil(invoice.size / 1024)} KB` : ''}
+                  </div>
+                </div>
+                <InvoicePreviewButton source={{ invoice, scope }} label={`Ver ${invoice.originalFileName || invoice.fileName || `factura ${index + 1}`}`}
+                  className="rounded border border-emerald-100 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-600 hover:text-white">
+                  Ver
+                </InvoicePreviewButton>
+                {canRemove && (
+                  <button
+                    type="button"
+                    disabled={uploadingInvoice}
+                    onClick={() => onRemoveInvoice(invoice)}
+                    className="rounded border border-red-100 bg-red-50 p-2 text-red-600 hover:bg-red-600 hover:text-white disabled:opacity-40"
+                    title="Quitar factura"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            ))}
           </div>
-        </div>
-      ), document.body)}
+        </ProjectDialog>
+      )}
     </>
   );
 }
