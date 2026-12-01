@@ -240,7 +240,8 @@ export function PaymentModal({
       || !canEditPaymentRecord?.(payment, index) || isSubmittingPayment || cancellingOwnPayment || editingPaymentIndex !== null) return;
     const location = [item.area, item.subcategory].filter(Boolean).join(' / ');
     const amount = payment.amount.toLocaleString('es-AR', { style: 'currency', currency: 'ARS' });
-    const cashNotice = payment.cashMovementId ? '\nEl importe volverá al saldo de tu caja del proyecto.' : '';
+    const cashNotice = payment.cashMovementId ? '\nEl importe volverá al saldo de tu caja del proyecto.'
+      : isThirdPartyPayment(payment) ? '\nSe quitará el reintegro pendiente de este adelanto.' : '';
     if (!window.confirm(`¿Anular tu pago de ${amount} del ${formatDate(payment.date)}?\n${location}\n${item.description || item.providerName || ''}${cashNotice}`)) return;
 
     const input = { action: 'cancelOwnPayment', projectId, collectionName, itemId: item.id, paymentId: payment.id,
@@ -1127,11 +1128,12 @@ export function PaymentModal({
                   const wasPaidWithCashBox = payment.method === 'caja_efectivo';
                   const isExternal = isThirdPartyPayment(payment);
                   const editable = canEditPaymentRecord?.(payment, idx);
-                  const simpleOwnPayment = editable && !canEditExistingPayments && canCorrectOwnPayments
-                    && !isExternal && !payment.thirdPartyPayerId && !payment.thirdPartyPayerName
+                  const ownPaymentWithoutRefunds = editable && !canEditExistingPayments && canCorrectOwnPayments
                     && !payment.reimbursements?.length && !Number(payment.reimbursedAmount) && payment.cashAccount !== 'general'
                     && (!payment.paidByEmail || payment.paidByEmail.trim().toLowerCase() === currentUserEmail);
-                  const canCancelOwn = simpleOwnPayment && Boolean(payment.correctionVersion);
+                  const simpleOwnPayment = ownPaymentWithoutRefunds && !isExternal && !payment.thirdPartyPayerId && !payment.thirdPartyPayerName;
+                  const ownAdvanceWithoutCash = ownPaymentWithoutRefunds && isExternal && !payment.cashAccount && !payment.cashMovementId;
+                  const canCancelOwn = (simpleOwnPayment || ownAdvanceWithoutCash) && Boolean(payment.correctionVersion);
                   const hasOwnPaymentCash = Boolean(wasPaidWithCashBox && payment.cashMovementId && simpleOwnPayment);
                   const canAssignPersonalCash = simpleOwnPayment && ownCashBox && (!payment.method || payment.method === 'otro')
                     && !payment.cashAccount && !payment.cashMovementId;

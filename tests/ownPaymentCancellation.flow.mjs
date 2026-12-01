@@ -23,8 +23,11 @@ export async function testOwnPaymentCancellation({ db, call, adminRequest, snaps
   const other = payment('foreign', { createdBy: 'admin', createdByEmail: 'admin@example.test' });
   const unfunded = payment('unfunded'), excluded = payment('excluded'), ambiguous = payment('ambiguous');
   const shared = payment('shared', { sharedRecordId: 'shared-native' });
-  const thirdParty = payment('external', { method: 'tercero', thirdPartyPayerId: 'someone' });
-  const reimbursed = payment('reimbursed', { reimbursements: [{ id: 'repayment', amount: 100 }] });
+  const thirdParty = payment('external', { method: 'tercero', thirdPartyPayerId: 'someone', thirdPartyPayerName: 'Pagador de prueba',
+    receipt: { ...proof, path: proof.path.replace('/duplicate/', '/external/') } });
+  const otherAdvance = { ...thirdParty, id: 'other-advance', createdBy: 'admin', createdByEmail: 'admin@example.test' };
+  const reimbursed = { ...thirdParty, id: 'reimbursed', reimbursements: [{ id: 'repayment', amount: 100 }] };
+  const movedReimbursement = { ...thirdParty, id: 'moved-reimbursement' };
   const general = personal('general', { cashAccount: 'general' });
   const scope = (itemId, p) => ({ projectId, collectionName, itemId, paymentId: p.id });
   const input = (itemId, p) => ({ action: 'cancelOwnPayment', ...scope(itemId, p), attemptId: randomUUID(), expectedVersion: hash(snapshot(p)) });
@@ -37,11 +40,15 @@ export async function testOwnPaymentCancellation({ db, call, adminRequest, snaps
     ...[['duplicate', duplicate], ['keep', keep], ['pending', pending], ['signed', signed], ['foreign-cash', foreignCash]]
       .map(([id, p]) => ledger.doc(p.cashMovementId).set(movement(id, p, id === 'foreign-cash' ? { fromUserEmail: 'different@example.test' } : {}))),
     ledger.doc('ambiguous-cash').set(movement('ambiguous', ambiguous)),
+    ledger.doc('linked-refund').set({ ...movement('moved', movedReimbursement), type: 'reintegro', cashAccount: 'general',
+      amount: 100, reimbursementId: 'legacy-refund' }),
     rows.doc('duplicate').set({ ...expense('Administración', [duplicate]), invoices: [{ fileName: 'factura.pdf', path: 'invoice-evidence' }] }),
     rows.doc('keep').set(expense('Proveedores', [keep])),
-    rows.doc('mixed').set(expense('Proveedores', [unfunded, other])),
+    rows.doc('mixed').set({ ...expense('Proveedores', [unfunded, other]), createdBy: 'admin' }),
     rows.doc('excluded').set(expense('Sin permiso', [excluded])),
-    ...[['pending', pending], ['signed', signed], ['foreign-cash', foreignCash], ['ambiguous', ambiguous], ['shared', shared], ['external', thirdParty],
+    rows.doc('external').set({ ...expense('Administración', [thirdParty]), createdBy: 'admin' }),
+    rows.doc('someone-elses-advance').set({ ...expense('Administración', [otherAdvance]), createdBy: 'editor' }),
+    ...[['pending', pending], ['signed', signed], ['foreign-cash', foreignCash], ['ambiguous', ambiguous], ['shared', shared], ['moved', movedReimbursement],
       ['reimbursed', reimbursed], ['general', general]].map(([id, p]) => rows.doc(id).set(expense('Administración', [p]))),
     db.doc('providerCashReceipts/own-cancel-pending').set({ paymentKey: hash(scope('pending', pending)), status: 'pending_signature' }),
     db.doc('providerCashReceipts/own-cancel-signed').set({ paymentKey: hash(scope('signed', signed)), status: 'cancelled', proof: { complete: true } }),
@@ -58,14 +65,39 @@ export async function testOwnPaymentCancellation({ db, call, adminRequest, snaps
   await assert.rejects(invoke(input('pending', pending)), /recibo vigente o firmado/);
   await assert.rejects(invoke(input('signed', signed)), /recibo vigente o firmado/);
   await assert.rejects(invoke(input('shared', shared)), /pagos compartidos/);
-  await assert.rejects(invoke(input('external', thirdParty)), /realizados por terceros/);
+  await assert.rejects(invoke(input('someone-elses-advance', otherAdvance)), /cargaste vos/);
   await assert.rejects(invoke(input('reimbursed', reimbursed)), /reintegros/);
+  await assert.rejects(invoke(input('moved', movedReimbursement)), /movimiento de caja/);
   await assert.rejects(invoke(input('foreign-cash', foreignCash)), /movimiento de caja/);
   await assert.rejects(invoke(input('ambiguous', ambiguous)), /movimiento de caja/);
   assert.equal((await rows.doc('duplicate').get()).data().paid, true);
 
   const balance = async () => availablePersonalCents((await ledger.get()).docs.map(doc => doc.data()), editorEmail);
   const openingBalance = await balance();
+  const advanceRef = rows.doc('external');
+  const correction = { ...scope('external', thirdParty), action: 'correctOwnPayment', attemptId: randomUUID(),
+    expectedVersion: hash(snapshot(thirdParty)), amount: 36_000, date: '2026-11-25', detail: 'Detalle del adelanto' };
+  await assert.rejects(invoke({ ...correction, ...scope('someone-elses-advance', otherAdvance), expectedVersion: hash(snapshot(otherAdvance)) }),
+    /cargaste vos/);
+  await assert.rejects(invoke({ ...correction, ...scope('reimbursed', reimbursed), expectedVersion: hash(snapshot(reimbursed)), amount: 99 }),
+    /por debajo de sus reintegros/);
+  const corrected = await invoke(correction);
+  assert.equal(corrected.paymentHistory[0].correctionVersion.length, 64);
+  const afterCorrection = (await advanceRef.get()).data();
+  assert.equal(afterCorrection.createdBy, 'admin', 'the expense author remains independent of the payment author');
+  const updatedAdvance = afterCorrection.paymentHistory[0];
+  assert.deepEqual(updatedAdvance, { ...thirdParty, amount: 36_000, date: correction.date, detail: correction.detail, type: 'partial' });
+  const advanceCancel = { ...input('external', updatedAdvance), expectedVersion: corrected.paymentHistory[0].correctionVersion };
+  const advanceResult = await invoke(advanceCancel);
+  assert.deepEqual(advanceResult, { paymentHistory: [], paid: false, cashMovementId: '' });
+  assert.deepEqual(await invoke(advanceCancel), advanceResult);
+  const archivedAdvance = (await root.collection('activityLog').doc((await advanceRef.get()).data().lastFinancialAuditId).get()).data();
+  assert.deepEqual(archivedAdvance.previousPayment, updatedAdvance, 'the receipt and original payer survive in the audit');
+  assert.equal(archivedAdvance.previousCashMovement, null);
+  assert.equal(await balance(), openingBalance);
+  assert.equal((await root.get()).data().cashSubdeliveryRevision, 4);
+  assert.equal((await ledger.doc('linked-refund').get()).exists, true);
+
   const raced = await Promise.allSettled([invoke(operation), invoke({ ...operation, attemptId: randomUUID() })]);
   assert.equal(raced.filter(result => result.status === 'fulfilled').length, 1);
   assert.match(raced.find(result => result.status === 'rejected').reason.message, /ya fue anulado/);
