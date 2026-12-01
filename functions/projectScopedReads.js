@@ -98,8 +98,8 @@ const expenseFields = ['id', 'projectId', 'area', 'subcategory', 'order', 'areaS
   'sharedPaymentIds', 'economicNature', 'thirdPartyPayoutRequired', 'invoiceIntakeSource'];
 const paymentFields = ['id', 'amount', 'date', 'method', 'type', 'detail', 'cashAccount', 'cashBoxLabel', 'cashMovementId',
   'createdBy', 'createdByEmail', 'createdByName', 'createdByRole', 'paidByEmail', 'paidByName', 'thirdPartyPayerId',
-  'thirdPartyPayerName', 'reimbursedAmount'];
-const reimbursementFields = ['id', 'amount', 'date', 'cashMovementId', 'createdBy', 'createdByEmail', 'createdByName', 'detail'];
+  'thirdPartyPayerName', 'reimbursedAmount', 'cashDeliveryId', 'cashReceiptParts'];
+const reimbursementFields = ['id', 'amount', 'date', 'cashMovementId', 'cashDeliveryId', 'cashAccount', 'createdBy', 'createdByEmail', 'createdByName', 'detail'];
 function paymentDatesVersion(row) {
   return hash(wire({ ...fields(row, ['updatedAt', 'area', 'subcategory', 'providerId', 'providerName', 'description', 'total', 'paymentDate', 'paid', 'paymentLocked']),
     payments: list(row.paymentHistory).map(payment => fields(payment, ['id', 'amount', 'date'])) }));

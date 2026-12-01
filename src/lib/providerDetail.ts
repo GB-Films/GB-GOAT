@@ -77,6 +77,7 @@ export async function loadProviderDetail(provider: any, profile: any) {
 
   return {
     provider,
+    ...(admin ? { cashProjects: projects.map(project => ({ id: project.id, name: project.name || project.id })) } : {}),
     loading: false,
     projects: Array.from(projectMap.values()).sort((a, b) => b.total - a.total),
     totals,

@@ -50,7 +50,7 @@ function createOwnPaymentCorrection({ db, timestamp, verifyPaymentReceipt }) {
         throw new HttpsError('permission-denied', 'No podés corregir pagos de esta área.');
       const history = list(expense.paymentHistory), index = history.findIndex(payment => payment.id === paymentId), payment = history[index];
       if (!payment || history.some((row, position) => row.id === paymentId && position !== index)
-        || payment.sharedRecordId || payment.createdBy !== actor.uid
+        || payment.sharedRecordId || payment.cashDeliveryId || payment.createdBy !== actor.uid
         || payment.createdByEmail && email(payment.createdByEmail) !== actor.email)
         throw new HttpsError('permission-denied', 'Sólo podés corregir pagos que cargaste vos.');
       if (payment.cashAccount === 'general' && !canAccessGeneralCash(actor.email)) throw new HttpsError('permission-denied', 'Caja General sólo está habilitada para sus responsables.');

@@ -310,7 +310,7 @@ service cloud.firestore {
         && request.resource.data.paymentHistory[oldCount].createdByEmail == userEmail()
         && request.resource.data.paymentHistory[oldCount].amount is number
         && request.resource.data.paymentHistory[oldCount].amount > 0
-        && !request.resource.data.paymentHistory[oldCount].keys().hasAny(['sharedRecordId'])
+        && !request.resource.data.paymentHistory[oldCount].keys().hasAny(['sharedRecordId', 'cashDeliveryId'])
         && (request.resource.data.paymentHistory[oldCount].get('cashAccount', 'personal') != 'general' || hasGeneralCashAccess())
         && (
           request.resource.data.paymentHistory[oldCount].get('method', '') != 'tercero'
@@ -365,6 +365,7 @@ service cloud.firestore {
         && audit.thirdPartyPayerId == oldPayment.thirdPartyPayerId
         && audit.reimbursementId == entry.id
         && audit.cashMovementId == entry.cashMovementId
+        && entry.get('cashDeliveryId', '') == ''
         && (action != 'reimbursement_deleted' || canChangePaymentCash(projectId, entry))
         && audit.amount == entry.amount
         && entry.amount is number && entry.amount > 0
@@ -488,6 +489,7 @@ service cloud.firestore {
         && auditIndex >= 0
         && auditIndex < oldCount
         && audit.paymentId == oldPayment.get('id', '')
+        && oldPayment.get('cashDeliveryId', '') == ''
         && (
           (action == 'payment_deleted'
             && audit.amount == oldPayment.amount
@@ -500,6 +502,7 @@ service cloud.firestore {
             && canChangePaymentCash(projectId, oldPayment)
             && audit.amount == nextPayment.amount
             && nextPayment.get('id', '') == oldPayment.get('id', '')
+            && nextPayment.get('cashDeliveryId', '') == ''
             && nextPayment.get('reimbursements', []) == oldPayment.get('reimbursements', [])
             && nextPayment.get('reimbursedAmount', 0) == oldPayment.get('reimbursedAmount', 0)
             && nextPayment.get('thirdPartyPayerId', '') == oldPayment.get('thirdPartyPayerId', '')

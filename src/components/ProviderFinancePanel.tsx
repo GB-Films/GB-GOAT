@@ -9,18 +9,20 @@ import { ProviderDocumentUploadForm } from './ProviderDocumentUploadForm';
 import { allocateProviderDocument } from '../lib/providerDocumentSelection';
 import { db } from '../lib/firebase';
 import { ProviderPaymentForm } from './ProviderPaymentForm';
+import { GroupedCashForm, GroupedCashHistory, type Delivery } from './ProviderGroupedCash';
 import { providerDisplayName } from '../lib/providerConstants';
 import { discardStagedProviderFile, expenseAllocationKey, moneyCents, openProviderFile, providerFileHash, providerFinanceRequest, uploadProviderFile, validateProviderFile } from '../lib/providerFinance';
 
 const localToday = () => { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`; };
-type Kind = 'invoice' | 'payment' | 'other';
+type Kind = 'invoice' | 'payment' | 'other' | 'cash';
 
-export function ProviderFinancePanel({ provider, lines, onChanged }: { provider: any; lines: any[]; onChanged?: () => void }) {
+export function ProviderFinancePanel({ provider, lines, cashProjects = [], onChanged }: { provider: any; lines: any[]; cashProjects?: { id: string; name: string }[]; onChanged?: () => void }) {
   const { user } = useAuth();
   const canUseGeneralCash = canAccessGeneralCash(user?.email);
   const [authorizations,setAuthorizations]=useState<any[]>([]);
   useEffect(()=>{portalAdminRequest({action:'authorizations',providerId:provider.id}).then(r=>setAuthorizations(r.authorizations)).catch(()=>setAuthorizations([]));},[provider.id]);
   const [records, setRecords] = useState<any[]>([]);
+  const [delivery, setDelivery] = useState<Delivery | null>(null);
   const [kind, setKind] = useState<Kind | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -39,7 +41,7 @@ export function ProviderFinancePanel({ provider, lines, onChanged }: { provider:
     setFormVersion(value => value + 1);
   };
   const saveDocument = async (file: File | null, projectIds: string[]) => {
-    if (!kind || kind === 'payment' || busy) return;
+    if (!kind || kind === 'payment' || kind === 'cash' || busy) return;
     setError(''); setBusy(true);
     try {
       if (!attempt.current.payload) {
@@ -99,11 +101,14 @@ export function ProviderFinancePanel({ provider, lines, onChanged }: { provider:
   return <section className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h3 className="text-sm font-medium text-slate-500">{providerDisplayName(provider)}</h3>
-      <div className="flex flex-wrap gap-2">{(['invoice', 'payment', 'other'] as Kind[]).map(value => <button key={value} type="button" disabled={busy || uncertain} onClick={() => start(value)} className={`flex items-center gap-1 rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-40 ${value === 'invoice' ? 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700' : 'border-slate-200 text-slate-700 hover:bg-slate-50'}`}><Plus size={14}/>{value === 'invoice' ? 'Factura' : value === 'payment' ? 'Pago' : 'Comprobante'}</button>)}</div>
+      <div className="flex flex-wrap gap-2">{(['invoice', 'payment', 'cash', 'other'] as Kind[]).map(value => <button key={value} type="button" disabled={busy || uncertain || kind === 'cash'} onClick={() => start(value)} className={`flex items-center gap-1 rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-40 ${value === 'invoice' ? 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700' : 'border-slate-200 text-slate-700 hover:bg-slate-50'}`}><Plus size={14}/>{value === 'invoice' ? 'Factura' : value === 'payment' ? 'Pago' : value === 'cash' ? 'Registrar efectivo' : 'Comprobante'}</button>)}</div>
     </div>
     {error && <p role="alert" className="rounded bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
     {kind === 'payment' && <div key={formVersion}><ProviderPaymentForm canUseGeneralCash={canUseGeneralCash} authorizations={provider.type==='persona'?authorizations.filter(a=>a.valid&&a.effectiveRoles.includes('payment')&&a.effectiveRoles.includes('invoice')):[]} provider={provider} lines={expenses} invoices={records} busy={busy} uncertain={uncertain} onClose={() => setKind(null)} onSave={savePayment}/></div>}
-    {kind && kind !== 'payment' && <div key={formVersion}><ProviderDocumentUploadForm kind={kind} lines={expenses} records={records} busy={busy} uncertain={uncertain} onClose={() => setKind(null)} onSave={saveDocument} /></div>}
+    {kind === 'cash' && <GroupedCashForm providerId={provider.id} projects={cashProjects} lines={lines} canUseGeneral={canUseGeneralCash}
+      today={localToday()} onClose={() => setKind(null)} onRecorded={saved => { setDelivery(saved); setKind(null); onChanged?.(); }} />}
+    {kind && kind !== 'payment' && kind !== 'cash' && <div key={formVersion}><ProviderDocumentUploadForm kind={kind} lines={expenses} records={records} busy={busy} uncertain={uncertain} onClose={() => setKind(null)} onSave={saveDocument} /></div>}
+    <GroupedCashHistory providerId={provider.id} recorded={delivery} onChanged={onChanged} />
     <ProviderFinancialRecordList canCancelGeneralCash={canUseGeneralCash} records={records} busy={busy || uncertain} onOpen={openProviderFile} onCancel={cancel} />
   </section>;
 }

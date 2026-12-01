@@ -130,7 +130,7 @@ function createSignBridge(db) {
         if (!cashReceipt || cashReceipt.actor.email !== actor.email || cashReceipt.providerId !== d.goatProviderId || cashReceipt.contentHash !== d.portalContentHash) return null;
         receiptCurrent = await createCashReceiptService({ db }).current(cashReceipt);
         requiredDni = cashReceipt.content.signerDni;
-        declarationKind = 'cash_receipt'; declarationVersion = 'cash-receipt-v1'; declarationStatus = cashReceipt.status;
+        declarationKind = 'cash_receipt'; declarationVersion = cashReceipt.content.version; declarationStatus = cashReceipt.status;
       }
       // Keep signed originals as history, but stop requesting the obsolete
       // representation signature from people who act on their own behalf.
@@ -150,7 +150,9 @@ function createSignBridge(db) {
         documentId: r.docId,
         projectId: r.projectId,
         projectName: cashReceipt ? cashReceipt.content.projectName : text(r.projectName),
-        ...(cashReceipt ? { goatProjectId: cashReceipt.scope.projectId, cashReceiptId: cashReceipt.id } : {}),
+        ...(cashReceipt ? { goatProjectId: cashReceipt.scope.projectId, cashReceiptId: cashReceipt.id,
+          receiptDate: cashReceipt.content.payment.date, receiptParts: cashReceipt.content.parts,
+          receiptAmountCents: cashReceipt.content.payment.amountCents, receiptDifferenceReported: Boolean(cashReceipt.difference) } : {}),
         title: d.title || d.fileName,
         status: cashReceipt && ['cancelled', 'replaced'].includes(cashReceipt.status) ? cashReceipt.status : cashReceipt && !receiptCurrent ? 'replaced' : d.status || r.status,
         contentHash: d.portalContentHash || "",
@@ -347,12 +349,13 @@ function createSignBridge(db) {
         contentHash: declaration.contentHash,
       };
     },
-    async cancelCashReceipt(link) {
+    async cancelCashReceipt(link, { requireUnsigned = false } = {}) {
       const ref = store().doc(`projects/${id(link.projectId || 'goat_portal_declarations')}/documents/${id(link.docId || link.receiptId)}`);
       await store().runTransaction(async tx => {
         const doc = (await tx.get(ref)).data();
         if (!doc) return;
         if (!doc?.portalManaged || !doc.goatCashReceiptId || doc.portalContentHash !== link.contentHash) fail('El recibo no corresponde a esta solicitud.');
+        if (requireUnsigned && doc.status === 'completed') fail('El recibo ya está firmado.');
         // Signed evidence remains immutable; the GOAT record retains its cancellation.
         if (doc.status !== 'completed' && doc.status !== 'cancelled') tx.update(ref, { status: 'cancelled', updatedAt: admin.firestore.FieldValue.serverTimestamp() });
       });
@@ -523,12 +526,18 @@ function createSignBridge(db) {
           ],
         };
       });
-      const receipts = await db.collection('providerCashReceipts').where('scope.projectId', '==', goatProjectId).limit(501).get();
+      const receiptCollection = db.collection('providerCashReceipts');
+      const receiptQueries = await Promise.all([
+        receiptCollection.where('scope.projectId', '==', goatProjectId).limit(501).get(),
+        receiptCollection.where('content.projectIds', 'array-contains', goatProjectId).limit(501).get(),
+      ]);
+      const receipts = new Map(receiptQueries.flatMap(query => query.docs.map(snapshot => [snapshot.id, snapshot])));
       if (receipts.size > 500) fail('Paginar recibos del proyecto.');
       const receiptService = createCashReceiptService({ db });
-      for (const snapshot of receipts.docs) {
+      for (const snapshot of receipts.values()) {
         const receipt = snapshot.data(), current = await receiptService.current(receipt);
         statementRows.push({ id: snapshot.id, source: 'cash_receipt', title: receipt.title, providerId: receipt.providerId,
+          ...(receipt.deliveryId ? { grouped: true } : {}),
           status: receipt.proof?.complete ? 'completed' : 'pending',
           declarationStatus: receipt.status === 'cancelled' ? 'cancelled' : current ? receipt.status : 'replaced',
           artifactsReady: Boolean(receipt.proof?.complete), fileAvailable: Boolean(receipt.signing),

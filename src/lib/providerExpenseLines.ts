@@ -10,6 +10,7 @@ const paymentLine = (payment: any, id: string | number, kind?: 'advance' | 'reim
   date: payment.date || '',
   loadedBy: payment.createdByName || payment.paidByName || payment.createdByEmail || payment.paidByEmail || '',
   kind,
+  ...(payment.cashDeliveryId ? { cashDeliveryId: payment.cashDeliveryId } : {}),
 });
 
 export function providerExpenseLines(
@@ -34,6 +35,7 @@ export function providerExpenseLines(
       ...base,
       id: `${id}-reintegro-${payment.id || index}`,
       source: 'Reintegro a tercero',
+      ...(payment.id ? { reimbursementTarget: { itemId: item.id, collectionName, paymentId: payment.id } } : {}),
       description: `Reintegro por ${item.description || 'gasto'}`,
       total: advanced / 100, paid: reimbursed / 100, debt: pending / 100,
       payments: (Array.isArray(payment.reimbursements) ? payment.reimbursements : [])

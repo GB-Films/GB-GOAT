@@ -3933,7 +3933,7 @@ export default function ProjectDetail() {
     return collectionName === 'areaExpenses' && canEditAreaSubcategory(item.area, item.subcategory);
   };
   const canEditPaymentRecord = (payment?: Payment | null) => {
-    if (!payment || payment.sharedRecordId) return false;
+    if (!payment || payment.sharedRecordId || payment.cashDeliveryId) return false;
     return (isProjectAdmin || canManagePaymentForItem(selectedItemForPayment, selectedItemForPayment?.__paymentCollection || paymentType))
       && canEditExistingPayment(isProjectAdmin, payment, user?.uid || '', currentUserEmail) && canChangePaymentCash(payment, currentUserEmail,
       cashMovements.find(movement => movement.id === payment.cashMovementId));

@@ -35,6 +35,7 @@ function createProviderPortalAdminHandler({
   const thirdParties = createSignedThirdPartyService({ db, timestamp, clock, sign });
   const administrative = createProviderAdministrativeRecords({ db, timestamp });
   const cashReceipts = createCashReceiptService({ db, timestamp, sign, clock });
+  const groupedCashReceipts = require('./groupedCashReceipt').createGroupedCashReceiptService({ db, timestamp, sign, clock, findAccount });
   return async (request) => {
     if (!request.auth?.uid || request.auth.token?.email_verified !== true)
       throw new HttpsError("unauthenticated", "Iniciá sesión.");
@@ -58,6 +59,13 @@ function createProviderPortalAdminHandler({
     const global =
       ["admin", "ayudante_admin"].includes(user?.role) ||
       actor.email === "info@granbertafilms.com";
+    if (['groupedCashDeliveries', 'groupedCashBalance', 'registerGroupedCashDelivery'].includes(input.action)) {
+      if (actor.email !== 'info@granbertafilms.com' && (user?.role !== 'admin' || !hasTeamWorkAccess(user))) deny();
+      return groupedCashReceipts.handle(actor, input);
+    }
+    if (['registerCashReimbursement', 'groupedCashDelivery', 'requestGroupedCashReceipt', 'cancelGroupedCashDelivery'].includes(input.action)) {
+      return groupedCashReceipts.handle(actor, input);
+    }
     if (['cashReceiptSource', 'requestCashReceipt', 'cashReceiptFile', 'cancelCashReceipt'].includes(input.action)) return cashReceipts.admin(actor, input);
     if (['workAuthorizations', 'workAuthorizationFile'].includes(input.action))
       return createProviderWorkAuthorizations({ db, sign, clock })(actor, input);
@@ -73,7 +81,17 @@ function createProviderPortalAdminHandler({
     const signAccess = projectAction ? await projectFinanceAccess({ db, actor, projectId: signProjectId }) : null;
     if (signAccess && (!canReadTab(signAccess, 'documentos')
       || !signAccess.admin && !['projectDocuments', 'projectFile'].includes(input.action))) deny();
+    async function canReadGroupedReceipt(receiptId) {
+      if (!signAccess.globalAdmin) return false;
+      const receipt = (await db.doc(`providerCashReceipts/${receiptId}`).get()).data();
+      if (!receipt?.deliveryId) return false;
+      const delivery = (await db.doc(`providerCashDeliveries/${id(receipt.deliveryId)}`).get()).data();
+      return delivery?.cashAccount === 'general'
+        ? require('./generalCashAccess').canAccessGeneralCash(actor.email)
+        : delivery?.requestedBy.email === actor.email;
+    }
     async function readableSignDocument(document) {
+      if (document.source === 'cash_receipt' && document.grouped) return canReadGroupedReceipt(id(document.id));
       if (signAccess.admin) return true;
       const documentId = id(document.id);
       if (document.source === 'cash_receipt') {
@@ -119,7 +137,8 @@ function createProviderPortalAdminHandler({
       }
       if (input.source === 'cash_receipt') {
         const receipt = (await db.doc(`providerCashReceipts/${id(input.documentId)}`).get()).data();
-        if (!receipt || receipt.scope.projectId !== id(input.projectId)) fail('Recibo fuera del alcance de este proyecto.');
+        if (!receipt || receipt.scope.projectId !== signProjectId && !list(receipt.content?.projectIds).includes(signProjectId)) fail('Recibo fuera del alcance de este proyecto.');
+        if (receipt.deliveryId && !await canReadGroupedReceipt(id(input.documentId))) deny();
         return sign.declarationFile(receipt.signing, input.artifact);
       }
       if (input.source === "portal_declaration") {
@@ -373,6 +392,10 @@ function createProviderPortalAdminHandler({
     if (input.action === "projectDocuments") {
       const projectId = id(input.projectId);
       const result = await sign.projectDocuments(projectId);
+      if (signAccess.admin && result.documents.some(document => document.grouped)) {
+        const visible = await Promise.all(result.documents.map(async document => !document.grouped || await readableSignDocument(document)));
+        result.documents = result.documents.filter((_, index) => visible[index]);
+      }
       if (!signAccess.admin) {
         const visible = await Promise.all(result.documents.map(async document => await readableSignDocument(document) ? {
           id: document.id, source: document.source, sourceDocumentId: document.sourceDocumentId || null,
