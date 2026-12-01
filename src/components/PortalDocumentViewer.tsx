@@ -28,6 +28,7 @@ function scrollToField(element: HTMLElement, top: number, left: number) {
 
 type Props = {
   url: string;
+  preview?: boolean;
   fields: PortalSignatureField[];
   selectedFieldId: string;
   signatureImage: string;
@@ -41,7 +42,7 @@ type Props = {
   editor?: { disabled?: boolean; onPlace: (page: number, x: number, y: number) => void; onChange: (field: PortalSignatureField) => void };
 };
 
-type PageProps = Pick<Props, "fields" | "selectedFieldId" | "signatureImage" | "signatureName" | "onSelectField" | "editor"> & {
+type PageProps = Pick<Props, "preview" | "fields" | "selectedFieldId" | "signatureImage" | "signatureName" | "onSelectField" | "editor"> & {
   key?: number;
   pdf: PDFDocumentProxy;
   pageNumber: number;
@@ -53,7 +54,7 @@ type PageProps = Pick<Props, "fields" | "selectedFieldId" | "signatureImage" | "
   onError: (message: string) => void;
 };
 
-function DocumentPage({ pdf, pageNumber, root, size, fit, zoom, fields, selectedFieldId, signatureImage, signatureName, onSelectField, onRendered, onError, editor }: PageProps) {
+function DocumentPage({ pdf, pageNumber, root, size, fit, zoom, fields, selectedFieldId, signatureImage, signatureName, onSelectField, onRendered, onError, editor, preview }: PageProps) {
   const [page, setPage] = useState<PDFPageProxy | null>(null);
   const [nearby, setNearby] = useState(false);
   const [rendered, setRendered] = useState(false);
@@ -70,10 +71,10 @@ function DocumentPage({ pdf, pageNumber, root, size, fit, zoom, fields, selected
   useEffect(() => {
     let cancelled = false;
     void pdf.getPage(pageNumber).then(loaded => { if (!cancelled) setPage(loaded); }).catch(() => {
-      if (!cancelled) onError("No pudimos cargar una página. Volvé a cargar el documento antes de firmar.");
+      if (!cancelled) onError(preview ? "No pudimos cargar una página. Volvé a cargar la factura." : "No pudimos cargar una página. Volvé a cargar el documento antes de firmar.");
     });
     return () => { cancelled = true; };
-  }, [pdf, pageNumber, onError]);
+  }, [pdf, pageNumber, onError, preview]);
 
   useEffect(() => {
     const observer = new IntersectionObserver(([entry]) => setNearby(entry.isIntersecting), { root, rootMargin: "500px 0px" });
@@ -93,14 +94,14 @@ function DocumentPage({ pdf, pageNumber, root, size, fit, zoom, fields, selected
     void render.promise.then(() => {
       if (!cancelled) { setRendered(true); onRendered(pageNumber, true); }
     }).catch(error => {
-      if (!cancelled && error.name !== "RenderingCancelledException") onError("No pudimos mostrar una página. Volvé a cargar el documento antes de firmar.");
+      if (!cancelled && error.name !== "RenderingCancelledException") onError(preview ? "No pudimos mostrar una página. Volvé a cargar la factura." : "No pudimos mostrar una página. Volvé a cargar el documento antes de firmar.");
     });
     return () => {
       cancelled = true; render.cancel(); onRendered(pageNumber, false);
       // Keep each page's space while releasing canvases far from the reading position.
       target.width = 0; target.height = 0;
     };
-  }, [page, nearby, pageNumber, scale, size.width, size.height, onRendered, onError]);
+  }, [page, nearby, pageNumber, scale, size.width, size.height, onRendered, onError, preview]);
 
   return <div ref={sheet} className="portal-pdf-sheet" data-pdf-page={pageNumber} style={{ width, height }} aria-busy={!rendered}
     onClick={event => {
@@ -137,8 +138,8 @@ function DocumentPage({ pdf, pageNumber, root, size, fit, zoom, fields, selected
   </div>;
 }
 
-export function PortalDocumentViewer({ url, fields, selectedFieldId, signatureImage, signatureName, onSelectField, onPageCount, onReady, onRetry, onLoadError, editor, focusFieldRequest }: Props) {
-  const initialFit = editor ? "page" : "width";
+export function PortalDocumentViewer({ url, fields, selectedFieldId, signatureImage, signatureName, onSelectField, onPageCount, onReady, onRetry, onLoadError, editor, focusFieldRequest, preview }: Props) {
+  const initialFit = editor || preview ? "page" : "width";
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [pageNumber, setPageNumber] = useState(1);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -185,11 +186,11 @@ export function PortalDocumentViewer({ url, fields, selectedFieldId, signatureIm
         if (cancelled) return;
         onPageCount(loaded.numPages); setPdf(loaded);
       } catch {
-        if (!cancelled) setError("No pudimos mostrar el PDF. Volvé a cargar el documento para revisarlo antes de firmar.");
+        if (!cancelled) setError(preview ? "No pudimos mostrar el PDF. Podés volver a cargarlo o descargarlo." : "No pudimos mostrar el PDF. Volvé a cargar el documento para revisarlo antes de firmar.");
       }
     })();
     return () => { cancelled = true; if (scrollViewport) scrollAnimations.get(scrollViewport)?.(); if (scrollLayout) scrollAnimations.get(scrollLayout)?.(); void task?.destroy(); };
-  }, [url, onPageCount, initialFit]);
+  }, [url, onPageCount, initialFit, preview]);
 
   function trackPage() {
     const element = viewport.current;
@@ -239,7 +240,7 @@ export function PortalDocumentViewer({ url, fields, selectedFieldId, signatureIm
     }
   }, [focusFieldRequest, pdf, size.width, size.height, renderedPages, fields]);
 
-  return <section className="portal-pdf" aria-label={editor ? 'Preparación del documento' : 'Documento a firmar'}>
+  return <section className={`portal-pdf${preview ? ' portal-pdf-preview' : ''}`} aria-label={preview ? 'Vista previa del PDF' : editor ? 'Preparación del documento' : 'Documento a firmar'}>
     <div className="portal-pdf-toolbar" aria-label="Controles del documento">
       <div className="portal-pdf-control-group">
         <button type="button" aria-label="Página anterior" disabled={!pdf || pageNumber === 1} onClick={() => goToPage(pageNumber - 1)}>‹</button>
@@ -258,12 +259,12 @@ export function PortalDocumentViewer({ url, fields, selectedFieldId, signatureIm
           <option value="" disabled>Ir a un recuadro</option>
           {fields.map((field, index) => <option key={field.id} value={field.id}>Recuadro {index + 1} · página {field.page}</option>)}
         </select>}
-        {url && <a href={url} target="_blank" rel="noreferrer">Abrir PDF</a>}
+        {url && !preview && <a href={url} target="_blank" rel="noreferrer">Abrir PDF</a>}
       </div>
     </div>
     <div ref={viewport} className="portal-pdf-viewport" data-testid="pdf-viewport" tabIndex={0} aria-label="Hojas del documento. Desplazate para leer todas las páginas." aria-busy={!ready && !error} onScroll={trackPage}>
       {error ? <div className="portal-sign-error"><p role="alert">{error}</p><button type="button" onClick={onRetry}>Volver a cargar</button></div> : pdf ?
-        <div className="portal-pdf-pages">{Array.from({ length: pdf.numPages }, (_, index) => <DocumentPage key={index + 1} pdf={pdf} pageNumber={index + 1} root={viewport.current!} size={size} fit={fit} zoom={zoom} fields={fields} selectedFieldId={selectedFieldId} signatureImage={signatureImage} signatureName={signatureName} onSelectField={onSelectField} onRendered={onRendered} onError={setError} editor={editor} />)}</div> :
+        <div className="portal-pdf-pages">{Array.from({ length: pdf.numPages }, (_, index) => <DocumentPage key={index + 1} pdf={pdf} pageNumber={index + 1} root={viewport.current!} size={size} fit={fit} zoom={zoom} fields={fields} selectedFieldId={selectedFieldId} signatureImage={signatureImage} signatureName={signatureName} onSelectField={onSelectField} onRendered={onRendered} onError={setError} editor={editor} preview={preview} />)}</div> :
         <p role="status" className="portal-pdf-loading">Cargando documento…</p>}
     </div>
     {editor && <p className="portal-pdf-hint">Elegí un firmante y tocá el PDF para ubicar su firma. Podés arrastrar el recuadro y desplazarte por todas las hojas.</p>}

@@ -24,7 +24,7 @@ test('mobile expenses expose one documents button, not separate upload and remov
 
 test('documents panel includes legacy invoices once, additional receipts and payment receipts', () => {
   const html = renderToStaticMarkup(createElement(ExpenseDocumentsPanel, props));
-  assert.equal((html.match(/href="\/invoice.pdf"/g) || []).length, 1);
+  assert.equal((html.match(/aria-label="Ver Factura.pdf"/g) || []).length, 1);
   assert.match(html, /href="\/other.pdf"/);
   assert.match(html, /href="\/payment.pdf"/);
   assert.match(html, /Copiar link de carga/);
@@ -39,7 +39,8 @@ test('read-only documents remain viewable without any upload, link or deletion c
   assert.match(html, /Factura.pdf/);
   assert.match(html, /Retencion.pdf/);
   assert.match(html, /Transferencia.pdf/);
-  assert.doesNotMatch(html, /<button|type="file"/);
+  assert.match(html, /aria-label="Ver Factura.pdf" aria-haspopup="dialog"/);
+  assert.doesNotMatch(html, /Eliminar|Copiar link|type="file"/);
 });
 
 test('in-flight uploads and link generation are disabled', () => {

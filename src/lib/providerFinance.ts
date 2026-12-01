@@ -33,10 +33,13 @@ export async function discardStagedProviderFile(file?: { path: string }) {
   if (file) await deleteObject(ref(storage, file.path)).catch(() => {});
 }
 export type ProjectDocumentScope = { projectId: string; collectionName: string; itemId: string };
-export async function openProviderFile(recordId: string, scope?: ProjectDocumentScope) {
+export function readProviderFile(recordId: string, scope?: ProjectDocumentScope) {
   // The callable rechecks project access and the current expense link. It needs neither
   // a permanent public download token nor a broader bucket CORS policy.
-  const file = await providerFinanceRequest({ action: 'download', id: recordId, ...scope }) as { base64: string; contentType: string; fileName: string };
+  return providerFinanceRequest({ action: 'download', id: recordId, ...scope }) as Promise<{ base64: string; contentType: string; fileName: string }>;
+}
+export async function openProviderFile(recordId: string, scope?: ProjectDocumentScope) {
+  const file = await readProviderFile(recordId, scope);
   const bytes = Uint8Array.from(atob(file.base64), character => character.charCodeAt(0));
   const blob = new Blob([bytes], { type: file.contentType });
   const url = URL.createObjectURL(blob);

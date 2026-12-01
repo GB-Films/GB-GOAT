@@ -1,4 +1,5 @@
 import { handleProjectAttachmentLink, projectAttachmentHref } from '../lib/portalInvoiceLink';
+import '../components/portalSigning.css';
 import { canAccessGeneralCash } from '../lib/generalCashAccess';
 import { readProjectCashRecipients, watchProjectCashMovements, type ProjectCashRecipients } from '../lib/projectCashQueries';
 import { ProjectScopePermissions } from '../components/ProjectScopePermissions';
