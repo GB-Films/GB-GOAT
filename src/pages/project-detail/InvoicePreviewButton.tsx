@@ -48,7 +48,7 @@ function InvoicePreview({ source, onClose, relatedActions }: {
 
   const external = error ? externalInvoiceUrl(source) : null;
   const name = file?.name || invoicePreviewName(source);
-  return <ProjectDialog title="Vista previa de factura" onClose={onClose} actions={file &&
+  return <ProjectDialog title="Vista previa de factura" onClose={onClose} wide actions={file &&
     <a href={file.url} download={file.name}
       className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-blue-700 px-3 text-sm font-semibold text-white hover:bg-blue-800">
       <Download className="h-4 w-4" aria-hidden="true" />Descargar

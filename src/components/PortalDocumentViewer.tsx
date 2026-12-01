@@ -139,7 +139,7 @@ function DocumentPage({ pdf, pageNumber, root, size, fit, zoom, fields, selected
 }
 
 export function PortalDocumentViewer({ url, fields, selectedFieldId, signatureImage, signatureName, onSelectField, onPageCount, onReady, onRetry, onLoadError, editor, focusFieldRequest, preview }: Props) {
-  const initialFit = editor || preview ? "page" : "width";
+  const initialFit = editor ? "page" : "width";
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [pageNumber, setPageNumber] = useState(1);
   const [size, setSize] = useState({ width: 0, height: 0 });
