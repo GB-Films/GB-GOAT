@@ -204,7 +204,7 @@ Después de confirmar el registro, el archivo no se sobrescribe ni elimina. Se
 descarga mediante la callable, que verifica administración o el vínculo autorizado con el proyecto y
 entrega los bytes; no se distribuyen tokens de descarga ni se amplía CORS del bucket.
 
-Un colaborador con permiso de edición en el área puede corregir importe, fecha, detalle y adjunto de un pago propio mediante `correctOwnPayment`. El servidor verifica UID y correo del autor, saldo vivo del gasto y de la caja asignada, concurrencia y archivo del mismo pago. Mantiene el origen de caja y la identidad del pago, guarda el antes/después y conserva los demás pagos. No permite corregir pagos ajenos, aplicaciones compartidas, alterar reintegros ni borrar pagos; los cambios administrativos de origen de caja y anulaciones conservan su circuito.
+Un colaborador con permiso de edición en el área puede corregir importe, fecha, detalle y adjunto de un pago propio mediante `correctOwnPayment` o anularlo mediante `cancelOwnPayment`, aunque otra persona haya creado el gasto. El servidor verifica autoría, versión vigente, acceso, límites del gasto y coherencia del vínculo con la caja. La anulación registra el pago y su comprobante en auditoría y revierte el único egreso asociado de la caja asignada, cuando corresponde. Las aplicaciones compartidas, los recibos firmados y los reintegros conservan sus controles.
 
 ## Facturas cargadas con asistencia de IA
 

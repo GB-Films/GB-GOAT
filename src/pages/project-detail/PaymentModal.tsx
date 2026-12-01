@@ -1129,14 +1129,15 @@ export function PaymentModal({
                   const isExternal = isThirdPartyPayment(payment);
                   const editable = canEditPaymentRecord?.(payment, idx);
                   const ownPaymentWithoutRefunds = editable && !canEditExistingPayments && canCorrectOwnPayments
-                    && !payment.reimbursements?.length && !Number(payment.reimbursedAmount) && payment.cashAccount !== 'general'
+                    && !payment.reimbursements?.length && !Number(payment.reimbursedAmount) && payment.cashAccount !== 'general';
+                  const simpleOwnPayment = ownPaymentWithoutRefunds && !isExternal && !payment.thirdPartyPayerId && !payment.thirdPartyPayerName
                     && (!payment.paidByEmail || payment.paidByEmail.trim().toLowerCase() === currentUserEmail);
-                  const simpleOwnPayment = ownPaymentWithoutRefunds && !isExternal && !payment.thirdPartyPayerId && !payment.thirdPartyPayerName;
-                  const ownAdvanceWithoutCash = ownPaymentWithoutRefunds && isExternal && !payment.cashAccount && !payment.cashMovementId;
-                  const canCancelOwn = (simpleOwnPayment || ownAdvanceWithoutCash) && Boolean(payment.correctionVersion);
                   const hasOwnPaymentCash = Boolean(wasPaidWithCashBox && payment.cashMovementId && simpleOwnPayment);
-                  const canAssignPersonalCash = simpleOwnPayment && ownCashBox && (!payment.method || payment.method === 'otro')
-                    && !payment.cashAccount && !payment.cashMovementId;
+                  const hasNoCash = !wasPaidWithCashBox && !payment.cashAccount && !payment.cashMovementId;
+                  const ownPaymentWithoutCash = ownPaymentWithoutRefunds && hasNoCash
+                    && (isExternal || !payment.thirdPartyPayerId && !payment.thirdPartyPayerName);
+                  const canCancelOwn = (hasOwnPaymentCash || ownPaymentWithoutCash) && Boolean(payment.correctionVersion);
+                  const canAssignPersonalCash = simpleOwnPayment && ownCashBox && hasNoCash && (!payment.method || payment.method === 'otro');
                   const reimbursementBalance = getReimbursementBalanceCents(payment) / 100;
                   const editableMaxAmount = Math.max(0, (toMoneyCents(item.total) - (totalPaidCents - toMoneyCents(payment.amount))) / 100);
                   return (
