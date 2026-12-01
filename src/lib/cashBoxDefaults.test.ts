@@ -6,6 +6,7 @@ import { cashMovementOptions, prioritizeAssignedCashBox, resolvePaymentCashBoxCh
 import { buildPaymentCashBoxOptions } from './cashBoxes';
 import { PaymentModal } from '../pages/project-detail/PaymentModal';
 import { CashMovementDialog } from '../pages/project-detail/CashMovementDialog';
+import { canEditExistingPayment } from './projectAccess';
 
 const email = 'tomas@granberta.com';
 const options = buildPaymentCashBoxOptions({ isProjectAdmin: true, hasPersonalCashBox: true, personalBalance: 0, currentUserEmail: email, currentUserName: 'Persona de prueba' });
@@ -74,4 +75,22 @@ test('the payment form selects personal cash and lists it before General without
   assert.match(select, /Caja asignada a Persona de prueba \(disponible \$0\)/);
   assert.doesNotMatch(html.match(/<input[^>]*name="useCashBox"[^>]*>/)![0], /checked/);
   assert.doesNotMatch(paymentHtml('other@example.test').match(/<select[^>]*name="cashBoxId"[\s\S]*?<\/select>/)![0], /value="general"/);
+});
+
+test('the payment history offers edit and cancellation for an advance authored in a permitted area', () => {
+  const ownAdvance = { id: 'payment-example', amount: 40000, method: 'tercero' as const, date: '2026-11-16',
+    thirdPartyPayerId: 'payer-example', thirdPartyPayerName: 'Pagador de prueba',
+    createdBy: 'editor', createdByEmail: 'editor@example.test', correctionVersion: 'a'.repeat(64) };
+  const render = (payment = ownAdvance, permitted = true) => renderToStaticMarkup(createElement(PaymentModal, {
+    projectId: 'project-example', item: { id: 'expense', total: 40000, paymentHistory: [payment], createdBy: 'another-user' },
+    isOpen: true, canManagePayments: permitted, canCorrectOwnPayments: permitted, cashBoxOptions: [],
+    canEditPaymentRecord: record => permitted && canEditExistingPayment(false, record, 'editor', 'editor@example.test'),
+    paymentType: 'areaExpenses', isDeletingPayment: null, currentUserEmail: 'editor@example.test',
+    onClose() {}, onPaymentStateChange() {}, onDeletePayment: async () => {},
+  }));
+  assert.match(render(), />Editar<\/button>/);
+  assert.match(render(), /Eliminar mi pago/);
+  for (const html of [render({ ...ownAdvance, createdBy: 'another-user' }), render(ownAdvance, false)]) {
+    assert.doesNotMatch(html, /Eliminar mi pago|>Editar<\/button>/);
+  }
 });

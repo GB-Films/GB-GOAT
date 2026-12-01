@@ -51,8 +51,9 @@ function createOwnPaymentCancellation({ db, timestamp }) {
       if (payment.createdBy !== actor.uid || payment.createdByEmail && email(payment.createdByEmail) !== actor.email) {
         fail('Sólo podés anular los pagos que cargaste vos.', 'permission-denied');
       }
-      if (payment.sharedRecordId || payment.method === 'tercero' || payment.thirdPartyPayerId || payment.thirdPartyPayerName) {
-        fail('Administración debe revisar los pagos compartidos o realizados por terceros.');
+      const isAdvance = payment.method === 'tercero';
+      if (payment.sharedRecordId || !isAdvance && (payment.thirdPartyPayerId || payment.thirdPartyPayerName)) {
+        fail('Administración debe revisar los pagos compartidos o con datos de pagador inconsistentes.');
       }
       if (payment.reimbursements != null && (!Array.isArray(payment.reimbursements) || payment.reimbursements.length)
         || payment.reimbursedAmount && Number(payment.reimbursedAmount) !== 0) fail('Primero hay que revisar los reintegros de este pago.');
@@ -85,8 +86,9 @@ function createOwnPaymentCancellation({ db, timestamp }) {
         && movement.collectionName === collectionName && movement.paymentId === paymentId && typeof movement.amount === 'number'
         && cents(movement.amount) === cents(payment.amount) && !movement.sharedRecordId && !movement.subdelivery
         && (!movement.status || movement.status === 'confirmed');
-      const isUnfunded = !cashRef && !payment.cashAccount && (!payment.method || payment.method === 'otro') && !movements.length;
-      if (cash.size > 500 || !hasSamePersonalMovement && !isUnfunded) {
+      const isWithoutCashMovement = !cashRef && !payment.cashAccount && !movements.length
+        && (isAdvance || !payment.method || payment.method === 'otro');
+      if (cash.size > 500 || !hasSamePersonalMovement && !isWithoutCashMovement) {
         fail('El movimiento de caja no coincide con el pago. Pedile a Administración que lo revise.');
       }
 

@@ -40,13 +40,17 @@ Firestore y Storage.
 ## Anulación de un pago propio
 
 Desde el historial de pagos de una fila de Áreas, un colaborador con permiso de
-edición puede anular el pago que cargó sin caja o con su caja personal del proyecto.
-La confirmación muestra el importe, la fecha y la ubicación del gasto. El servidor
-valida autoría, versión vigente y vínculo exacto con la caja. Los recibos vigentes
-o firmados, los reintegros y los pagos compartidos o de terceros requieren revisión.
+edición puede corregir o anular los pagos que cargó, aunque otra persona haya creado
+la fila. Esto incluye pagos sin caja, con su caja personal del proyecto y adelantos
+pendientes de reintegro. El servidor valida la autoría del pago, la versión vigente
+y el vínculo con la caja. Un adelanto con reintegros ya registrados puede corregirse
+sin reducir el importe por debajo de lo reintegrado. La anulación requiere revisar
+primero esos reintegros. Los pagos compartidos y los recibos vigentes o firmados
+conservan sus controles.
 
-La anulación retira el pago y su egreso del saldo activo en una transacción. El
-comprobante y los datos anteriores quedan en la auditoría. Si la fila queda sin
+La anulación retira el pago del saldo activo en una transacción. Si había un
+egreso de caja personal vinculado, también lo revierte. El comprobante y los datos
+anteriores quedan en la auditoría. Si la fila queda sin
 pagos ni movimientos vinculados, Administración puede retirarla con la baja
 auditada existente. `npm run test:provider-finance` cubre este recorrido.
 
