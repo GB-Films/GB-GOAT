@@ -17,7 +17,7 @@ test('receipt action is exclusive to linked cash-box payments', () => {
   assert.equal(canHaveCashReceipt({ ...payment, cashAccount: 'personal' }), true);
   for (const patch of [{ method: 'otro' }, { method: 'tercero' }, { amount: 0 }, { cashMovementId: '' }, { sharedRecordId: 'shared' }]) assert.equal(canHaveCashReceipt({ ...payment, ...patch }), false);
 });
-test('receipt notification opens the receipt category and documents keep contracts and permissions separate', async () => {
+test('receipt notification opens the exact receipt and documents keep contracts and permissions separate', async () => {
   const receipt = { id: 'receipt-request', documentId: 'receipt', projectId: 'sign-folder', goatProjectId: 'real-project', projectName: 'Rodaje ficticio', declarationKind: 'cash_receipt', providerId: 'supplier', portalManaged: true, status: 'pending', title: 'Recibo pendiente' };
   const documents = [receipt, { ...receipt, id: 'old', documentId: 'old', status: 'cancelled', title: 'Recibo anulado' }, { id: 'contract', title: 'Contrato ficticio', status: 'pending', projectId: 'real-project' }, { id: 'third', title: 'Permiso ficticio', declarationKind: 'third_party', signed: true, artifactsReady: true }];
   const html = renderToStaticMarkup(createElement(ProviderPortalDocuments, { documents, declarations: [], providerId: 'supplier', providerType: 'persona', busy: false, loading: false, loaded: true, notice: '', labels: {}, onRefresh() {}, onSign() {}, onDownload: async () => {}, onRecover: async () => {}, onApply: async () => '', onApplyDocument: async () => {}, onReviewData() {}, onReviewCompany() {}, onRevoke() {} }));
@@ -33,9 +33,9 @@ test('receipt notification opens the receipt category and documents keep contrac
   const container = dom.window.document.createElement('div'); dom.window.document.body.append(container);
   const root = createRoot(container); let destination = '';
   try {
-    await act(async () => root.render(createElement(ProviderPendingSignatures, { documents, onOpen: category => { destination = category; } })));
+    await act(async () => root.render(createElement(ProviderPendingSignatures, { documents, onOpen: category => { destination = category; }, onSign: doc => { destination = doc.id; } })));
     await act(async () => container.querySelector('button')!.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })));
-    assert.equal(destination, 'cash-receipts');
+    assert.equal(destination, 'receipt-request');
   } finally { await act(async () => root.unmount()); Object.assign(globalThis, { window: savedWindow, document: savedDocument }); dom.window.close(); }
 });
 test('pending receipts show one clear entry point and use their real project grouping', () => {
@@ -46,9 +46,10 @@ test('pending receipts show one clear entry point and use their real project gro
   assert.deepEqual(portalDeclarationCompletionInput(receipt), { action: 'completeCashReceipt', providerId: 'supplier', receiptId: 'receipt' });
   const documents = [receipt, { ...receipt, id: 'duplicate-request' }, { ...receipt, documentId: 'old', status: 'cancelled' }, { ...receipt, documentId: 'obsolete', status: 'replaced' }];
   assert.equal(pendingPortalSignatureCount(documents), 1);
-  const html = renderToStaticMarkup(createElement(ProviderPendingSignatures, { documents, onOpen() {} }));
-  assert.match(html, /Tenés 1 documento para firmar/); assert.match(html, /Firmar recibo \(1\)/);
-  assert.equal(renderToStaticMarkup(createElement(ProviderPendingSignatures, { documents: [{ ...receipt, signed: true }], onOpen() {} })), '');
+  const html = renderToStaticMarkup(createElement(ProviderPendingSignatures, { documents, onOpen() {}, onSign() {} }));
+  assert.match(html, /Tenés un recibo en efectivo para firmar/);
+  assert.equal((html.match(/Revisar y firmar/g) || []).length, 1);
+  assert.equal(renderToStaticMarkup(createElement(ProviderPendingSignatures, { documents: [{ ...receipt, signed: true }], onOpen() {}, onSign() {} })), '');
 });
 
 test('payment receipt actions download the selected file and ask for a reason before cancellation', async () => {

@@ -1,4 +1,5 @@
 export type ReimbursementRecord = {
+  cashDeliveryId?: string;
   id: string;
   amount: number;
   date: unknown;
@@ -62,7 +63,7 @@ export const assertReimbursementCashLink = (
   movement: { type?: string; collectionName?: string; itemId?: string; paymentId?: string; reimbursementId?: string; amount?: number; thirdPartyPayerId?: string },
   expected: { collectionName: string; itemId: string; payment: ThirdPartyPayment; reimbursement: ReimbursementRecord },
 ) => {
-  if (movement.type !== 'reintegro' || movement.collectionName !== expected.collectionName
+  if (expected.reimbursement.cashDeliveryId || movement.type !== 'reintegro' || movement.collectionName !== expected.collectionName
     || movement.itemId !== expected.itemId || movement.paymentId !== expected.payment.id
     || movement.reimbursementId !== expected.reimbursement.id
     || movement.thirdPartyPayerId !== expected.payment.thirdPartyPayerId

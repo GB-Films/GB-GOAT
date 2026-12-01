@@ -145,7 +145,9 @@ export default function ProviderPortal() {
     if (!user?.uid) return;
     void load(); void loadDocuments();
     const timer = window.setInterval(() => { if (!document.hidden) { void load(); void loadDocuments(); } }, 30000);
-    return () => { window.clearInterval(timer); loadRevision.current++; };
+    const refreshDocuments = () => { if (!document.hidden) void loadDocuments(); };
+    window.addEventListener('focus', refreshDocuments);
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', refreshDocuments); loadRevision.current++; };
   }, [load, loadDocuments, user?.uid, user?.email]);
   useEffect(() => { if (tab === 'Documentos' && user?.uid) void loadDocuments(); }, [tab, loadDocuments, user?.uid]);
   async function run(action: () => Promise<void>, reportError = (error: Error) => setError(portalErrorMessage(error))) {
@@ -297,10 +299,12 @@ export default function ProviderPortal() {
         ) : representsAnotherProvider(selected) ? <p className="mt-3 text-sm text-slate-600">Representás a <strong className="text-slate-900">{selected.name}</strong></p> : null}
         {user?.email && <ProviderSigningGuide email={user.email} needsRepresentation={selected?.status === 'needs_confirmation' && selected?.type === 'empresa'} pendingCount={pendingCount} onDocuments={() => { setError(''); setTab('Documentos'); }} />}
       </header>
-      <ProviderPendingSignatures documents={docs} onOpen={category => {
-        setTab('Documentos');
-        openPortalSection(`provider-documents-${category}`);
-      }} />
+      <ProviderPendingSignatures documents={docs} onSign={setSigning}
+        onDifference={async (doc, message) => {
+          await portalRequest({ action: 'reportCashReceiptDifference', providerId: doc.providerId, receiptId: doc.cashReceiptId || doc.documentId, message });
+          await loadDocuments();
+        }}
+        onOpen={category => { setTab('Documentos'); openPortalSection(`provider-documents-${category}`); }} />
       {hasLoaded && !members.length && !error && <section className={box + ' space-y-3'}>
         <h2 className="font-semibold">¿Te registraste con otro correo?</h2>
         <p className="text-sm text-slate-600">Ingresá con esa cuenta Google para encontrar tu ficha. Después, en Mis datos, podrás elegir qué correo usar.</p>

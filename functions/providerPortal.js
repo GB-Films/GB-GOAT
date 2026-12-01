@@ -419,6 +419,7 @@ function createProviderPortalHandler({
         !['uploadEvidence', 'evidenceFile', 'companyState'].includes(input.action),
     );
     if (input.action === 'completeCashReceipt') return createCashReceiptService({ db, timestamp, sign, clock }).complete(actor, input);
+    if (input.action === 'reportCashReceiptDifference') return createCashReceiptService({ db, timestamp, sign, clock }).reportDifference(actor, input);
     if (input.action === 'uploadEvidence') {
       identity(request, true);
       const provider = (await db.doc(`providers/${providerId}`).get()).data();

@@ -52,7 +52,7 @@ function createOwnPaymentCancellation({ db, timestamp }) {
         fail('Sólo podés anular los pagos que cargaste vos.', 'permission-denied');
       }
       const isAdvance = payment.method === 'tercero';
-      if (payment.sharedRecordId || !isAdvance && (payment.thirdPartyPayerId || payment.thirdPartyPayerName)) {
+      if (payment.sharedRecordId || payment.cashDeliveryId || !isAdvance && (payment.thirdPartyPayerId || payment.thirdPartyPayerName)) {
         fail('Administración debe revisar los pagos compartidos o con datos de pagador inconsistentes.');
       }
       if (payment.reimbursements != null && (!Array.isArray(payment.reimbursements) || payment.reimbursements.length)

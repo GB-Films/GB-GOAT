@@ -1,6 +1,8 @@
 import type { ReimbursementRecord } from '../../lib/reimbursements';
 
 export interface Payment {
+  cashDeliveryId?: string;
+  cashReceiptParts?: { ars: number; usd: number; rate: number };
   sharedRecordId?: string;
   correctionVersion?: string;
   id: string;

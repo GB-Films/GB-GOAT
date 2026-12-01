@@ -42,7 +42,10 @@ export function CashPaymentReceiptButton({ projectId, collectionName, itemId, pa
       setSource(result.source);
       setRows([...result.receipts].sort((a, b) => b.content.preparedAt.localeCompare(a.content.preparedAt)));
       setAllowed(result.canRequest);
-      const parts = result.receipts.find(row => row.status === 'preparing')?.content.parts;
+      const savedParts = payment.cashReceiptParts;
+      const originalParts = savedParts && Math.round(savedParts.ars * 100) + Math.round(savedParts.usd * savedParts.rate * 100) === result.source.amountCents
+        ? { arsCents: Math.round(savedParts.ars * 100), usdCents: Math.round(savedParts.usd * 100), rate: savedParts.rate } : null;
+      const parts = result.receipts.find(row => row.status === 'preparing')?.content.parts || originalParts;
       setMode(parts?.usdCents ? parts.arsCents ? 'mixed' : 'USD' : 'ARS');
       setArs(String((parts?.arsCents ?? result.source.amountCents) / 100));
       setUsd(parts?.usdCents ? String(parts.usdCents / 100) : '');

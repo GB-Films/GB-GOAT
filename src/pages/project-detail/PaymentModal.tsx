@@ -26,6 +26,10 @@ import { assertReimbursementAmount, assertReimbursementCashLink, getReimbursemen
 import type { CashMovement, Payment, PaymentCollection } from './types';
 import { SearchableSelect } from '../../components/SearchableSelect';
 import { CashPaymentReceiptButton } from '../../components/CashPaymentReceiptButton';
+import { CashDeliveryParts, cashPartsFromForm, GroupedCashHistory } from '../../components/ProviderGroupedCash';
+import { portalAdminRequest } from '../../lib/providerPortal';
+import { requestRecordedCashReceipt } from '../../lib/cashPaymentReceipts';
+import { ProjectDialog } from './ProjectDialog';
 
 const formatDate = (dateString: string | any) => {
   if (!dateString) return 'Sin fecha';
@@ -157,6 +161,10 @@ export function PaymentModal({
   const [amountInput, setAmountInput] = useState('');
   const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
   const [paymentError, setPaymentError] = useState('');
+  const [cashSelected, setCashSelected] = useState(false);
+  const [cashReceiptNotice, setCashReceiptNotice] = useState('');
+  const [openedCashDelivery, setOpenedCashDelivery] = useState('');
+  const refundAttempt = useRef<{ key: string; id: string } | null>(null);
   const [paymentFundingMode, setPaymentFundingMode] = useState<'company' | 'third_party'>('company');
   const [thirdPartyPayerId, setThirdPartyPayerId] = useState('');
   const [activeReimbursementId, setActiveReimbursementId] = useState('');
@@ -176,6 +184,9 @@ export function PaymentModal({
     setAmountInput('');
     setIsSubmittingPayment(false);
     setPaymentError('');
+    setCashSelected(false);
+    setCashReceiptNotice('');
+    setOpenedCashDelivery('');
     setPaymentFundingMode('company');
     setCashBoxChoice(null);
     setThirdPartyPayerId('');
@@ -187,12 +198,12 @@ export function PaymentModal({
     if (!isOpen) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape' && !openedCashDelivery) onClose();
     };
 
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, openedCashDelivery]);
 
   useEffect(() => {
     if (!selectedReceipt || !selectedReceipt.type.startsWith('image/')) {
@@ -535,81 +546,48 @@ export function PaymentModal({
 
   const recordReimbursement = async (event: FormEvent<HTMLFormElement>, paymentIndex: number) => {
     event.preventDefault();
-    if (!projectId || !canEditExistingPayments || !item?.id) return;
-    const selectedPayment = paymentHistory[paymentIndex] as Payment | undefined;
-    if (!selectedPayment || !isThirdPartyPayment(selectedPayment)) return;
-    const form = event.currentTarget;
-    const formData = new FormData(form);
-    const amount = parsePaymentAmount(formData.get('reimbursementAmount'));
-    const cashBox = cashBoxOptions.find((option) => option.id === formData.get('reimbursementCashBoxId'));
-    const dateText = String(formData.get('reimbursementDate') || '');
-    const detail = String(formData.get('reimbursementDetail') || '').trim();
+    if (!projectId || !canEditExistingPayments || !item?.id || activeReimbursementId) return;
+    const selected = paymentHistory[paymentIndex] as Payment | undefined;
+    if (selected?.method !== 'tercero' || !selected.id || !selected.thirdPartyPayerId) return;
+    const form = event.currentTarget, data = new FormData(form);
+    const amount = parsePaymentAmount(data.get('reimbursementAmount'));
+    const box = cashBoxOptions.find(option => option.id === data.get('reimbursementCashBoxId'));
+    setReimbursementError('');
+    setCashReceiptNotice('');
     try {
-      assertReimbursementAmount(selectedPayment, amount);
-      if (!cashBox || (!cashBox.unlimited && amount > cashBox.balance + 0.01)) {
-        throw new Error('REIMBURSEMENT_CASH_UNAVAILABLE');
+      assertReimbursementAmount(selected, amount);
+      if (!box || (box.account === 'personal' && box.ownerEmail !== currentUserEmail) || !box.unlimited && amount > box.balance + .01) {
+        setReimbursementError('Elegí una caja propia con saldo suficiente.');
+        return;
       }
-      const date = dateText ? new Date(`${dateText}T12:00:00`) : new Date();
-      if (Number.isNaN(date.getTime())) throw new Error('INVALID_REIMBURSEMENT_DATE');
-      const reimbursementId = crypto.randomUUID();
-      const cashRef = doc(collection(db, 'projects', projectId, 'cashMovements'));
-      const auditRef = doc(collection(db, 'projects', projectId, 'activityLog'));
-      const itemRef = doc(db, 'projects', projectId, collectionName, item.id);
-      setActiveReimbursementId(selectedPayment.id || String(paymentIndex));
-      setReimbursementError('');
-      const result = await runTransaction(db, async (transaction) => {
-        const snapshot = await transaction.get(itemRef);
-        if (!snapshot.exists() || !samePaymentTarget(item, snapshot.data())) throw new Error('ITEM_CHANGED');
-        const latest = snapshot.data();
-        const history = Array.isArray(latest.paymentHistory) ? latest.paymentHistory as Payment[] : [];
-        const { payment: currentPayment, index } = findCurrentPayment(history, selectedPayment, paymentIndex);
-        assertReimbursementAmount(currentPayment, amount);
-        const reimbursements = Array.isArray(currentPayment.reimbursements) ? currentPayment.reimbursements : [];
-        const nextReimbursedAmount = (getReimbursedCents(currentPayment) + toMoneyCents(amount)) / 100;
-        const reimbursement = {
-          id: reimbursementId, amount, date, detail, cashMovementId: cashRef.id,
-          cashAccount: cashBox.account,
-          createdBy: currentUserId, createdByEmail: currentUserEmail,
-        };
-        const updatedHistory = history.map((payment, currentIndex) => currentIndex === index
-          ? { ...currentPayment, reimbursements: [...reimbursements, reimbursement], reimbursedAmount: nextReimbursedAmount }
-          : payment);
-        transaction.update(itemRef, { paymentHistory: updatedHistory, lastFinancialAuditId: auditRef.id, updatedAt: serverTimestamp() });
-        const movement = {
-          type: 'reintegro', collectionName, itemId: item.id, paymentId: currentPayment.id,
-          paymentIndex: index, reimbursementId, thirdPartyPayerId: currentPayment.thirdPartyPayerId,
-          thirdPartyPayerName: currentPayment.thirdPartyPayerName,
-          area: latest.area || '', subcategory: latest.subcategory || '',
-          description: latest.description || '', amount, date, notes: detail,
-          cashAccount: cashBox.account, fromUserEmail: cashBox.ownerEmail,
-          fromUserName: cashBox.ownerName, createdBy: currentUserId,
-          createdByEmail: currentUserEmail, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-        };
-        transaction.set(cashRef, movement);
-        transaction.set(auditRef, {
-          action: 'reimbursement_recorded', collectionName, itemId: item.id,
-          paymentId: currentPayment.id, paymentIndex: index, reimbursementId,
-          reimbursementIndex: reimbursements.length, cashMovementId: cashRef.id,
-          thirdPartyPayerId: currentPayment.thirdPartyPayerId,
-          amount, oldReimbursedAmount: getReimbursedCents(currentPayment) / 100,
-          newReimbursedAmount: nextReimbursedAmount,
-          deletedBy: currentUserId, deletedByEmail: currentUserEmail,
-          deletedByName: currentUserName, deletedByRole: currentUserRole,
-          createdAt: serverTimestamp(),
-        });
-        return { updatedHistory, movement };
+      const payload = {
+        action: 'registerCashReimbursement', providerId: selected.thirdPartyPayerId, sourceProjectId: projectId, cashAccount: box.account,
+        date: String(data.get('reimbursementDate')), amount, parts: cashPartsFromForm(data, amount),
+        detail: String(data.get('reimbursementDetail') || ''),
+        applications: [{ projectId, collectionName, itemId: item.id, paymentId: selected.id, kind: 'reimbursement',
+          expectedBalance: getReimbursementBalanceCents(selected) / 100, amount }],
+      };
+      const key = JSON.stringify(payload);
+      if (refundAttempt.current && refundAttempt.current.key !== key) {
+        setReimbursementError('Primero reintentá la entrega con los mismos datos para comprobar si quedó registrada.');
+        return;
+      }
+      refundAttempt.current ??= { key, id: crypto.randomUUID() };
+      setActiveReimbursementId(selected.id);
+      const result = await portalAdminRequest({ ...payload, deliveryId: refundAttempt.current.id });
+      refundAttempt.current = null;
+      if (result.movement?.amount) onCashMovementCreated?.(result.movement);
+      onPaymentStateChange(item.id, collectionName, result.expense.paymentHistory, Boolean(result.expense.paid), {
+        paymentLocked: result.expense.paymentLocked, paymentAuthorIds: result.expense.paymentAuthorIds,
       });
-      onCashMovementCreated?.({ id: cashRef.id, ...result.movement, createdAt: new Date(), updatedAt: new Date() });
-      onPaymentStateChange(item.id, collectionName, result.updatedHistory, Boolean(item.paid));
+      setCashReceiptNotice(result.receiptError || (result.receiptStatus === 'waiting_identity'
+        ? 'Reintegro registrado. Falta habilitar la firma del destinatario.' : 'Reintegro registrado. El recibo quedó pendiente de firma.'));
       form.reset();
     } catch (error: any) {
-      setReimbursementError(error?.message === 'INVALID_REIMBURSEMENT'
-        ? 'El reintegro supera el saldo pendiente o la persona acreedora no está identificada.'
-        : 'No se pudo registrar el reintegro. Actualizá y revisá el saldo antes de intentarlo otra vez.');
-      console.error('Error recording reimbursement:', error);
-    } finally {
-      setActiveReimbursementId('');
-    }
+      if (['functions/permission-denied', 'functions/failed-precondition', 'functions/invalid-argument'].includes(error.code)) refundAttempt.current = null;
+      setReimbursementError(error.message === 'INVALID_REIMBURSEMENT' ? 'Revisá el importe pendiente y el destinatario del adelanto.'
+        : error.message || 'No se pudo confirmar el reintegro. Volvé a intentar con los mismos datos.');
+    } finally { setActiveReimbursementId(''); }
   };
 
   const deleteReimbursement = async (paymentIndex: number, reimbursementId: string) => {
@@ -736,6 +714,12 @@ export function PaymentModal({
               const requestedCashBoxId = String(formData.get('cashBoxId') || selectedCashBoxId);
               const selectedCashBox = cashBoxOptions.find((option) => option.id === requestedCashBoxId);
               const useCashBox = !useThirdParty && formData.get('useCashBox') === 'on' && Boolean(selectedCashBox);
+              const cashReceiptParts = useCashBox ? cashPartsFromForm(formData, amount) : undefined;
+              if (cashReceiptParts && Math.round(cashReceiptParts.ars * 100)
+                + Math.round(Math.round(cashReceiptParts.usd * 100) * cashReceiptParts.rate) !== Math.round(amount * 100)) {
+                setPaymentError('El efectivo y la cotización deben sumar el importe en pesos registrado.');
+                return;
+              }
 
               if (useThirdParty && !thirdPartyPayer) {
                 setPaymentError('Seleccioná la persona que adelantó este pago.');
@@ -775,7 +759,7 @@ export function PaymentModal({
               const expected = { id: currentItemId, area: item.area, subcategory: item.subcategory, providerId: item.providerId,
                 providerName: item.providerName, description: item.description, unit: item.unit, quantity: item.quantity, unitPrice: item.unitPrice, total: item.total };
               const attemptKey = JSON.stringify([projectId, expected, amount, detail, customDate || '', paymentFundingMode,
-                useCashBox ? selectedCashBox?.id : '', useThirdParty ? thirdPartyPayer?.id : '']);
+                useCashBox ? selectedCashBox?.id : '', useThirdParty ? thirdPartyPayer?.id : '', cashReceiptParts]);
               const previousAttempt = scopedRegistration.current;
               const attempt = scopedPayment && previousAttempt?.key === attemptKey && previousAttempt.file === receiptFile ? previousAttempt : {
                 key: attemptKey, id: crypto.randomUUID(), date: customDate ? new Date(customDate + 'T12:00:00') : new Date(), file: receiptFile, uploaded: false,
@@ -799,6 +783,7 @@ export function PaymentModal({
                 ...(useCashBox && selectedCashBox ? {
                   cashAccount: selectedCashBox.account,
                   cashBoxLabel: selectedCashBox.label,
+                  cashReceiptParts,
                 } : {}),
                 createdByEmail: currentUserEmail,
                 createdBy: currentUserId,
@@ -875,7 +860,8 @@ export function PaymentModal({
                 const result = scopedPayment ? await (async () => {
                   const { expense } = await providerFinanceRequest({ action: 'registerScopedAreaExpensePayment', projectId,
                     itemId: currentItemId, paymentId, expected, amount, detail: newPayment.detail, date: paymentDate.toISOString(),
-                    method: newPayment.method, cashAccount: newPayment.cashAccount, thirdPartyPayerId: newPayment.thirdPartyPayerId, path: newPayment.receipt?.path }) as {
+                    method: newPayment.method, cashAccount: newPayment.cashAccount, thirdPartyPayerId: newPayment.thirdPartyPayerId,
+                    path: newPayment.receipt?.path, cashReceiptParts }) as {
                     expense: { paymentHistory: Payment[]; paid: boolean; paymentLocked: boolean; paymentAuthorIds: string[] };
                   };
                   return { updatedHistory: expense.paymentHistory, isFullyPaid: expense.paid,
@@ -916,10 +902,19 @@ export function PaymentModal({
                 }
 
                 onPaymentStateChange(currentItemId, collectionName, result.updatedHistory, result.isFullyPaid, result.audit);
+                if (cashReceiptParts) {
+                  if (item.providerId) {
+                    setCashReceiptNotice('Pago registrado. Preparando la solicitud de firma.');
+                    void requestRecordedCashReceipt({ projectId, collectionName, itemId: currentItemId, paymentId }, cashReceiptParts)
+                      .then(() => setCashReceiptNotice('Pago registrado. El recibo quedó pendiente de firma.'))
+                      .catch(() => setCashReceiptNotice('Pago registrado. Revisá la solicitud en Gestionar recibo.'));
+                  } else setCashReceiptNotice('Pago registrado. Asociá un proveedor al gasto para solicitar el recibo.');
+                } else setCashReceiptNotice('');
                 if (scopedPayment) scopedRegistration.current = null;
                 
                 (e.target as HTMLFormElement).reset();
                 setAmountInput('');
+                setCashSelected(false);
                 setSelectedReceipt(null);
                 setPaymentDateInput(toDateInputValue());
                 setPaymentFundingMode('company');
@@ -1030,7 +1025,7 @@ export function PaymentModal({
                       <div className="text-[10px] font-bold uppercase tracking-widest text-amber-700">Usar caja en efectivo</div>
                       <div className="text-xs text-amber-700/70 mt-1">Elegí la caja que financiará este pago</div>
                     </div>
-                    <input name="useCashBox" type="checkbox" className="w-4 h-4 accent-amber-600" />
+                    <input name="useCashBox" type="checkbox" checked={cashSelected} onChange={event => setCashSelected(event.target.checked)} className="w-4 h-4 accent-amber-600" />
                   </label>
                   <select
                     name="cashBoxId"
@@ -1044,6 +1039,7 @@ export function PaymentModal({
                       </option>
                     ))}
                   </select>
+                  {cashSelected && <CashDeliveryParts usePaymentAmount />}
                 </div>
               )}
               <div>
@@ -1104,6 +1100,7 @@ export function PaymentModal({
                   </button>
                 )}
               </div>
+              {cashReceiptNotice && <p role="status" className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900">{cashReceiptNotice}</p>}
               {paymentError && (
                 <div role="alert" className="rounded-lg border border-red-100 bg-red-50 p-3 text-xs font-bold text-red-600">
                   {paymentError}
@@ -1127,7 +1124,7 @@ export function PaymentModal({
                   const cashOwner = payment.paidByName || payment.paidByEmail || payment.createdByName || payment.createdByEmail || '';
                   const wasPaidWithCashBox = payment.method === 'caja_efectivo';
                   const isExternal = isThirdPartyPayment(payment);
-                  const editable = canEditPaymentRecord?.(payment, idx);
+                  const editable = !payment.cashDeliveryId && canEditPaymentRecord?.(payment, idx);
                   const ownPaymentWithoutRefunds = editable && !canEditExistingPayments && canCorrectOwnPayments
                     && !payment.reimbursements?.length && !Number(payment.reimbursedAmount) && payment.cashAccount !== 'general';
                   const simpleOwnPayment = ownPaymentWithoutRefunds && !isExternal && !payment.thirdPartyPayerId && !payment.thirdPartyPayerName
@@ -1237,6 +1234,9 @@ export function PaymentModal({
                             </div>
                           )}
                           {projectId && item?.id && item?.providerId && <CashPaymentReceiptButton key={`cash-receipt:${projectId}/${collectionName}/${item.id}/${payment.id}`} projectId={projectId} collectionName={collectionName} itemId={item.id} payment={payment} canRequest={canManagePayments} />}
+                          {payment.cashDeliveryId && (uploadAccessScope === 'area_editor'
+                            ? <span className="mt-2 block text-xs text-slate-600">Entrega agrupada</span>
+                            : <button type="button" onClick={() => setOpenedCashDelivery(payment.cashDeliveryId!)} className="mt-2 block text-xs font-semibold text-blue-700 underline">Ver recibo de la entrega</button>)}
                           {isExternal && (
                             <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
                               <div className="font-bold">Pagó {payment.thirdPartyPayerName || 'persona sin identificar'}</div>
@@ -1312,7 +1312,10 @@ export function PaymentModal({
                         {(payment.reimbursements || []).map((reimbursement) => (
                           <div key={reimbursement.id} className="flex items-center justify-between gap-2 rounded bg-white p-2 text-xs">
                             <span>Reintegro {formatDate(reimbursement.date)} · ${reimbursement.amount.toLocaleString('es-AR')} · {reimbursement.cashAccount === 'general' ? 'Caja General' : 'Caja personal'}{reimbursement.detail ? ` · ${reimbursement.detail}` : ''}</span>
-                            {canEditExistingPayments && <button type="button" disabled={Boolean(activeReimbursementId)} onClick={() => void deleteReimbursement(idx, reimbursement.id)} className="text-rose-600 disabled:opacity-40">Anular</button>}
+                            {reimbursement.cashDeliveryId
+                              ? uploadAccessScope === 'area_editor' ? <span className="text-slate-600">Entrega agrupada</span>
+                                : <button type="button" onClick={() => setOpenedCashDelivery(reimbursement.cashDeliveryId!)} className="text-blue-700 underline">Ver recibo</button>
+                              : canEditExistingPayments && <button type="button" disabled={Boolean(activeReimbursementId)} onClick={() => void deleteReimbursement(idx, reimbursement.id)} className="text-rose-600 disabled:opacity-40">Anular</button>}
                           </div>
                         ))}
                         {canEditExistingPayments && reimbursementBalance > 0.009 && (
@@ -1327,7 +1330,8 @@ export function PaymentModal({
                               {cashBoxOptions.map((option) => <option key={option.id} value={option.id}>{option.label}{option.unlimited ? ' · sin límite' : ` (disponible $${option.balance.toLocaleString('es-AR')})`}</option>)}
                             </select>
                             <input name="reimbursementDetail" required placeholder="Referencia del pago real" className="w-full rounded border border-slate-200 p-2 text-xs" />
-                            <p className="text-[11px] text-slate-500">Sólo registrar cuando el dinero salió de esta caja. Los reintegros bancarios se registrarán desde Control Total cuando exista la cuenta pagadora verificable.</p>
+                            <CashDeliveryParts usePaymentAmount />
+                            <p className="text-[11px] text-slate-500">Se registra la salida de efectivo y se prepara el recibo para el destinatario.</p>
                             <button type="submit" disabled={Boolean(activeReimbursementId) || cashBoxOptions.length === 0} className="rounded bg-slate-900 px-3 py-2 text-xs font-bold text-white disabled:opacity-40">Registrar reintegro</button>
                           </form>
                         )}
@@ -1342,6 +1346,9 @@ export function PaymentModal({
           )}
         </div>
       </motion.div>
+      {openedCashDelivery && <ProjectDialog title="Recibo de la entrega" onClose={() => setOpenedCashDelivery('')}>
+        <GroupedCashHistory deliveryId={openedCashDelivery} onChanged={onClose} />
+      </ProjectDialog>}
     </div>
   );
 }

@@ -210,7 +210,10 @@ function createScopedAreaExpenseEdits({ db, inspectUpload }) {
         || typeof detail !== 'string' || detail.length > 2000 || !['otro', 'tercero', 'caja_efectivo'].includes(method)
         || !isMap(expected) || expected.id !== itemId) fail('Revisá los datos del pago.');
       const history = list(expense.paymentHistory), existing = history.find(payment => payment.id === paymentId);
-      const fingerprint = hash({ actor, amount, date, detail, method, payer: input.thirdPartyPayerId || '', path: input.path || '', expected });
+      if (input.cashReceiptParts && method !== 'caja_efectivo') fail('El recibo corresponde a un pago de caja.');
+      const receiptParts = input.cashReceiptParts ? require('./providerCashReceipts').cashParts(input.cashReceiptParts, cents(amount)) : null;
+      const fingerprint = hash({ actor, amount, date, detail, method, payer: input.thirdPartyPayerId || '', path: input.path || '', expected,
+        ...(receiptParts ? { receiptParts } : {}) });
       if (existing) {
         if (existing.createdBy !== actor.uid || existing.createdByEmail !== actor.email || existing.registrationFingerprint !== fingerprint) fail('El identificador ya corresponde a otro pago.');
         return { expense: view(expense) };
@@ -224,6 +227,7 @@ function createScopedAreaExpenseEdits({ db, inspectUpload }) {
       const paid = totalPaid === cents(expenseTotal), name = ownerName(access, actor);
       const payment = { id: paymentId, amount, date: Timestamp.fromDate(entryDate), detail, method, type: paid ? 'total' : 'partial',
         createdBy: actor.uid, createdByEmail: actor.email, createdByName: name, createdByRole: access.collaborator?.role || 'admin', registrationFingerprint: fingerprint };
+      if (receiptParts) payment.cashReceiptParts = { ars: receiptParts.arsCents / 100, usd: receiptParts.usdCents / 100, rate: receiptParts.rate };
 
       let cashRef;
       if (method === 'tercero') {

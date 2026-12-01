@@ -73,6 +73,7 @@ function createCashReceiptService({ db, sign, timestamp, clock = () => new Date(
       projectName: text(access.project.name, 200), providerName: name(provider) };
   }
   async function current(record, tx) {
+    if (record.deliveryId) return require('./groupedCashDelivery').groupedDeliveryCurrent(db, record, tx);
     try {
       const read = path => tx ? tx.get(db.doc(path)) : db.doc(path).get();
       const item = (await read(`projects/${record.scope.projectId}/${record.scope.collectionName}/${record.scope.itemId}`)).data();
@@ -163,6 +164,10 @@ function createCashReceiptService({ db, sign, timestamp, clock = () => new Date(
       if (['cashReceiptFile', 'cancelCashReceipt'].includes(input.action)) {
         const ref = db.doc(`providerCashReceipts/${id(input.receiptId)}`), record = (await ref.get()).data();
         if (!record) fail('Recibo inexistente.');
+        if (record.deliveryId) {
+          const delivery = await require('./groupedCashDelivery').createGroupedCashDelivery({ db, timestamp }).load(actor, record.deliveryId);
+          if (delivery.cashAccount === 'personal' && delivery.requestedBy.email !== actor.email) deny();
+        }
         const access = await projectFinanceAccess({ db, actor, projectId: record.scope.projectId });
         if (input.action === 'cashReceiptFile') {
           if (!access.admin) {
@@ -174,18 +179,46 @@ function createCashReceiptService({ db, sign, timestamp, clock = () => new Date(
         }
         const reason = text(input.reason, 300);
         if (!reason) fail('Indicá el motivo de anulación.');
+        const link = record.signing || { receiptId: record.id, contentHash: record.contentHash };
+        if (record.deliveryId) {
+          if (record.proof?.complete) fail('El recibo ya está firmado.');
+          await sign.cancelCashReceipt(link, { requireUnsigned: true });
+        }
         await db.runTransaction(async tx => {
           const current = (await tx.get(ref)).data();
           const liveAccess = await projectFinanceAccess({ db, transaction: tx, actor, projectId: record.scope.projectId });
           if (!liveAccess.admin && (record.requestedBy.uid !== actor.uid || record.requestedBy.email !== actor.email || !(await source(actor, record.scope, tx)).canRequest)) fail('Sólo administración o quien solicitó el recibo con permiso de edición vigente puede anularlo.', 'permission-denied');
           if (current.status === 'cancelled') return;
+          if (current.deliveryId && current.proof?.complete) fail('El recibo ya está firmado.');
           tx.update(ref, { status: 'cancelled', cancellation: { actor, reason, at: timestamp() } });
           tx.create(db.doc(`projects/${record.scope.projectId}/activityLog/${record.id}_cancelled`), { action: 'cash_receipt_cancelled', receiptId: record.id, actor, reason, createdAt: timestamp() });
         });
-        await sign.cancelCashReceipt(record.signing || { receiptId: record.id, contentHash: record.contentHash });
+        await sign.cancelCashReceipt(link, { requireUnsigned: Boolean(record.deliveryId) });
         return { status: 'cancelled' };
       }
       fail('Acción de recibo inválida.');
+    },
+    async reportDifference(actor, input) {
+      const providerId = id(input.providerId), receiptId = id(input.receiptId), message = text(input.message, 1000);
+      if (!message) fail('Contanos qué dato del recibo hay que revisar.');
+      return db.runTransaction(async tx => {
+        const ref = db.doc(`providerCashReceipts/${receiptId}`);
+        const [snap, member] = await Promise.all([tx.get(ref), tx.get(db.doc(`providerPortalUsers/${id(actor.uid)}/memberships/${providerId}`))]);
+        const record = snap.data(), membership = member.data();
+        if (!record || record.providerId !== providerId || record.actor.email !== actor.email
+          || membership?.status !== 'active' || membership.email !== actor.email) deny();
+        await assertProviderPortalAllowed(db, providerId, tx);
+        if (!['requested', 'pending_signature'].includes(record.status) || record.proof?.complete || !await current(record, tx)) {
+          fail('El recibo ya no está pendiente de firma.');
+        }
+        if (record.difference?.message === message && record.difference?.actor.uid === actor.uid) return { status: record.status };
+        const difference = { message, actor, at: timestamp() };
+        tx.update(ref, { difference });
+        tx.create(db.collection(`projects/${record.scope.projectId}/activityLog`).doc(), {
+          action: 'cash_receipt_difference_reported', receiptId, actor, createdAt: timestamp(),
+        });
+        return { status: record.status };
+      });
     },
     async complete(actor, input) {
       const ref = db.doc(`providerCashReceipts/${id(input.receiptId)}`), record = (await ref.get()).data();
@@ -216,4 +249,4 @@ function createCashReceiptService({ db, sign, timestamp, clock = () => new Date(
     },
   };
 }
-module.exports = { createCashReceiptService, cashParts, cashPayment, assertCashReceiptCanChange };
+module.exports = { createCashReceiptService, cashParts, cashDate: date, cashPayment, assertCashReceiptCanChange };

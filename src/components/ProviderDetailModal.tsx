@@ -16,5 +16,5 @@ export function ProviderDetailModal({ detail, loading, onClose, onChanged, initi
     authorizationPanel={!loading && detail.provider.type === 'persona' ? <ProviderAuthorizationsPanel key={`authorizations:${detail.provider.id}`} providerId={detail.provider.id} lines={detail.lines || []} global={['admin', 'ayudante_admin'].includes(profile?.role) || profile?.email === 'info@granbertafilms.com'} initialProjectId={initialProjectId} /> : undefined}
     administrationPanel={!loading && detail.provider.type === 'empresa' && ['admin', 'ayudante_admin'].includes(profile?.role) ? <ProviderAdministrationPanel providerId={detail.provider.id} onState={setAdministration} onChanged={onChanged} /> : undefined}
     companyPanel={!loading && administration?.providerId === detail.provider.id && !administrative && detail.provider.type === 'empresa' && ['admin', 'ayudante_admin'].includes(profile?.role) ? <ProviderCompanyPanel providerId={detail.provider.id} /> : undefined}
-    financePanel={!loading && profile?.role === 'admin' ? <ProviderFinancePanel provider={detail.provider} lines={detail.lines} onChanged={onChanged} /> : undefined} />;
+    financePanel={!loading && profile?.role === 'admin' ? <ProviderFinancePanel provider={detail.provider} lines={detail.lines} cashProjects={detail.cashProjects} onChanged={onChanged} /> : undefined} />;
 }

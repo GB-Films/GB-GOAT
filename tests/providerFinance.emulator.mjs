@@ -236,4 +236,6 @@ try {
   const { testAiInvoiceIntake } = await import('./aiInvoiceIntake.flow.mjs');
   await testAiInvoiceIntake({ db, call, adminRequest: request });
   console.log('Shared provider finance: exact applications, idempotency, concurrent payments, cancellation, single cash outflow and private immutable files verified.');
+  const { testGroupedCashDeliveries } = await import('./groupedCashDelivery.flow.mjs');
+  await testGroupedCashDeliveries({ db, admin, adminRequest: request });
 } finally { await env.cleanup(); await app.delete(); }
