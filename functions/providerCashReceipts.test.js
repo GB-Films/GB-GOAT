@@ -1,8 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { cashParts, cashPayment, createCashReceiptService } = require('./providerCashReceipts');
-const { cashReceiptPdf } = require('./providerCashReceiptPdf');
-const { PDFDocument } = require('pdf-lib');
+const { cashReceiptPdf, CASH_RECEIPT_PDF_LAYOUT } = require('./providerCashReceiptPdf');
+const { PDFDocument, PDFRawStream, decodePDFRawStream } = require('pdf-lib');
 
 const item = { providerId: 'supplier', description: 'Servicio de prueba', paymentHistory: [{ id: 'payment', amount: 1500, date: '2026-11-13', method: 'caja_efectivo', cashAccount: 'personal', cashMovementId: 'cash', createdBy: 'operator', createdByEmail: 'operator@example.test' }] };
 test('receipt denomination uses exact accounting cents for ARS, USD and mixed cash', () => {
@@ -36,4 +36,30 @@ test('a transient database failure is not interpreted as a replaced payment', as
   const failure = Object.assign(new Error('synthetic unavailable'), { code: 14 });
   const service = createCashReceiptService({ db: { doc: () => ({ get: async () => { throw failure; } }) } });
   await assert.rejects(service.current({ scope: { projectId: 'test', collectionName: 'areaExpenses', itemId: 'test' } }), error => error === failure);
+});
+
+test('new receipts print readable directions and keep verification details out of the body', async () => {
+  const receipt = { id: 'fictitious-receipt', deliveryId: 'internal-delivery-id', contentHash: 'a'.repeat(64),
+    actor: { email: 'proveedor@example.test' }, content: {
+      version: 'cash-delivery-v2', pdfLayoutVersion: CASH_RECEIPT_PDF_LAYOUT, title: 'Recibo de reintegro en efectivo',
+      preparedAt: '2026-12-01T18:00:00Z', signerName: 'Jose\u0301 Nun\u0303ez', signerDni: '12345678',
+      provider: { name: 'José Nuñez', cuit: '20123456786' }, payment: cashPayment(item, 'payment'),
+      parts: cashParts({ ars: 1500, usd: 0, rate: 0 }, 150000),
+      applications: [{ projectName: 'Proyecto “Prueba”', kind: 'reimbursement', amountCents: 150000,
+        concept: 'Viaje — Constitución → Núñez • tramo n.º 1' }],
+    } };
+  const output = await cashReceiptPdf(receipt);
+  const pdf = await PDFDocument.load(output.bytes);
+  const page = pdf.getPages()[0];
+  const content = Buffer.from(decodePDFRawStream(page.node.Contents().lookup(0, PDFRawStream)).decode()).toString('latin1');
+  const lines = [...content.matchAll(/<([\dA-F]+)> Tj/g)].map(([, hex]) => new TextDecoder('windows-1252').decode(Buffer.from(hex, 'hex')));
+  assert(lines.some(line => line.includes('José Nuñez')));
+  assert(lines.includes('Viaje - Constitución -> Núñez • tramo n.º 1'));
+  assert(lines.some(line => line.includes('Proyecto “Prueba”')));
+  assert(lines.includes('Emitido el 01/12/2026'));
+  assert(!lines.some(line => line.includes('?') || line.includes(receipt.contentHash) || line.includes(receipt.deliveryId)));
+  assert(pdf.getKeywords().includes(receipt.contentHash));
+  assert(pdf.getKeywords().includes(receipt.id));
+  assert(output.bytes.equals((await cashReceiptPdf(receipt)).bytes));
+  assert.equal(output.field.page, pdf.getPageCount());
 });

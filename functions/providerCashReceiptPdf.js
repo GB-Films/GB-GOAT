@@ -1,20 +1,43 @@
 const { PDFDocument, StandardFonts, rgb } = require('pdf-lib');
-const safe = value => String(value ?? '').replace(/[^\x20-\xff\n]/g, '?');
+const CASH_RECEIPT_PDF_LAYOUT = 2;
+const legacyText = value => String(value ?? '').replace(/[^\x20-\xff\n]/g, '?');
 const money = cents => (cents / 100).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+function readableText(value, characters) {
+  const normalized = String(value ?? '').normalize('NFC')
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
+    .replace(/[→➜⇒]/g, ' -> ')
+    .replace(/[←⇐]/g, ' <- ')
+    .replace(/[↔⇔]/g, ' <-> ')
+    .replace(/\p{Cf}/gu, '')
+    .replace(/\s/g, ' ');
+  return [...normalized].map(character => {
+    if (characters.has(character.codePointAt(0))) return character;
+    const base = character.normalize('NFKD').replace(/\p{M}/gu, '');
+    if (base && [...base].every(letter => characters.has(letter.codePointAt(0)))) return base;
+    return '?';
+  }).join('');
+}
+
 async function cashReceiptPdf(receipt) {
   const c = receipt.content, p = c.payment, pdf = await PDFDocument.create();
   const grouped = c.version === 'cash-delivery-v2';
+  // GB Sign retries must reproduce the same bytes for every existing receipt.
+  const readableLayout = c.pdfLayoutVersion === CASH_RECEIPT_PDF_LAYOUT;
   const prepared = new Date(c.preparedAt); pdf.setCreationDate(prepared); pdf.setModificationDate(prepared);
   const regular = await pdf.embedFont(StandardFonts.Helvetica), bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const characters = readableLayout ? new Set(regular.getCharacterSet()) : null;
+  const printable = value => characters ? readableText(value, characters) : legacyText(value);
+  if (readableLayout) pdf.setKeywords([receipt.id, receipt.contentHash]);
   let page, y;
   const newPage = () => {
     page = pdf.addPage([595, 842]); y = 786;
     page.drawText('GRAN BERTA', { x: 48, y, font: bold, size: 10, color: rgb(.25, .35, .48) });
-    y -= 28; page.drawText(grouped ? safe(c.title).toUpperCase() : 'RECIBO DE EFECTIVO', { x: 48, y, font: bold, size: 20, color: rgb(.06, .12, .22) }); y -= 28;
+    y -= 28; page.drawText(grouped ? printable(c.title).toUpperCase() : 'RECIBO DE EFECTIVO', { x: 48, y, font: bold, size: 20, color: rgb(.06, .12, .22) }); y -= 28;
   };
   newPage();
   function line(value, strong = false, size = 10) {
-    const font = strong ? bold : regular, words = safe(value).split(/\s+/); let row = '';
+    const font = strong ? bold : regular, words = printable(value).split(/\s+/); let row = '';
     const draw = () => { if (y < 210) newPage(); page.drawText(row, { x: 48, y, font, size }); y -= size + 4; row = ''; };
     for (const word of words) {
       if (row && font.widthOfTextAtSize(row + ' ' + word, size) > 499) draw();
@@ -56,11 +79,17 @@ async function cashReceiptPdf(receipt) {
   line(grouped
     ? 'La constancia acredita esta entrega. No implica conformidad con otros pagos ni renuncia de derechos.'
     : 'Esta constancia corresponde al pago identificado; no reemplaza la factura del servicio ni implica recepción de otros importes.');
-  y -= 10; line(`Emitido: ${c.preparedAt.slice(0, 10).split('-').reverse().join('/')}`, false, 8);
-  line(grouped ? `Referencia de la entrega: ${receipt.deliveryId}` : `Referencia del pago: ${c.projectId}/${c.collectionName}/${c.itemId}/${c.paymentId}`, false, 7);
-  line(`Recibo: ${receipt.id}`, false, 7); line(`Hash de contenido: ${receipt.contentHash}`, false, 7);
+  const issued = c.preparedAt.slice(0, 10).split('-').reverse().join('/');
+  y -= 10;
+  if (readableLayout) {
+    line(`Emitido el ${issued}`);
+  } else {
+    line(`Emitido: ${issued}`, false, 8);
+    line(grouped ? `Referencia de la entrega: ${receipt.deliveryId}` : `Referencia del pago: ${c.projectId}/${c.collectionName}/${c.itemId}/${c.paymentId}`, false, 7);
+    line(`Recibo: ${receipt.id}`, false, 7); line(`Hash de contenido: ${receipt.contentHash}`, false, 7);
+  }
   page.drawRectangle({ x: 48, y: 58, width: 499, height: 102, borderWidth: 1, borderColor: rgb(.7, .76, .84) });
   page.drawText('Firma y DNI de quien recibe', { x: 58, y: 170, font: regular, size: 9, color: rgb(.3, .38, .5) });
   return { bytes: Buffer.from(await pdf.save()), field: { id: 'cash_receipt_signature', signerEmail: receipt.actor.email, page: pdf.getPageCount(), x: .08, y: .81, w: .84, h: .12 } };
 }
-module.exports = { cashReceiptPdf };
+module.exports = { cashReceiptPdf, CASH_RECEIPT_PDF_LAYOUT };
