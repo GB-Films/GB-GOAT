@@ -238,4 +238,6 @@ try {
   console.log('Shared provider finance: exact applications, idempotency, concurrent payments, cancellation, single cash outflow and private immutable files verified.');
   const { testGroupedCashDeliveries } = await import('./groupedCashDelivery.flow.mjs');
   await testGroupedCashDeliveries({ db, admin, adminRequest: request });
+  const { testSettledCashReceipts } = await import('./settledCashReceipt.flow.mjs');
+  await testSettledCashReceipts({ db, admin, adminRequest: request });
 } finally { await env.cleanup(); await app.delete(); }

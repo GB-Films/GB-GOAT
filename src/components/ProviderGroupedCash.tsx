@@ -15,6 +15,7 @@ type Delivery = {
   id: string; date: string; amountCents: number; sourceProjectName: string; boxLabel: string; status: string;
   applications: Application[]; receiptId: string; receiptStatus: string; fileAvailable: boolean; signed: boolean;
   reportedDifference?: string; receiptError?: string;
+  receiptsOnly?: boolean;
 };
 type Input = {
   action: 'registerGroupedCashDelivery'; deliveryId: string; providerId: string; sourceProjectId: string; date: string; amount: number;
@@ -230,6 +231,7 @@ export function GroupedCashHistory({ providerId, deliveryId, recorded, onChanged
         <strong>{delivery.date.split('-').reverse().join('/')} · {ars(delivery.amountCents)} · {delivery.boxLabel} · {delivery.sourceProjectName}</strong>
         <span className="rounded bg-amber-50 px-2 py-1 text-amber-900">{delivery.status === 'cancelled' ? 'Entrega anulada' : status(delivery.receiptStatus)}</span>
       </div>
+      {delivery.receiptsOnly && <p className="text-slate-600">Recibo de reintegros registrados</p>}
       <details><summary className="cursor-pointer text-slate-600">{delivery.applications.length} {delivery.applications.length === 1 ? 'aplicación' : 'aplicaciones'}</summary>
         <ul className="mt-1 space-y-1">{delivery.applications.map(app => <li key={app.applicationId}>{app.projectName} · {category(app.kind)} · {app.concept} · {ars(app.amountCents)}</li>)}</ul>
       </details>
@@ -250,7 +252,7 @@ export function GroupedCashHistory({ providerId, deliveryId, recorded, onChanged
             const reason = window.prompt('Motivo para anular la solicitud de firma');
             if (reason?.trim()) void act(delivery.id, () => portalAdminRequest({ action: 'cancelCashReceipt', receiptId: delivery.receiptId, reason }));
           }}>Anular solicitud</button>}
-        {delivery.status !== 'cancelled' && !delivery.signed && (!delivery.receiptId || ['cancelled', 'replaced'].includes(delivery.receiptStatus)) &&
+        {!delivery.receiptsOnly && delivery.status !== 'cancelled' && !delivery.signed && (!delivery.receiptId || ['cancelled', 'replaced'].includes(delivery.receiptStatus)) &&
           <button type="button" className={`${secondary} text-rose-700`} disabled={Boolean(busy)} onClick={() => {
             const reason = window.prompt('Motivo para anular la entrega y revertir sus aplicaciones y salida de caja');
             if (reason?.trim()) void act(delivery.id, async () => {

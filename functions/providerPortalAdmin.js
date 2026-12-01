@@ -59,7 +59,7 @@ function createProviderPortalAdminHandler({
     const global =
       ["admin", "ayudante_admin"].includes(user?.role) ||
       actor.email === "info@granbertafilms.com";
-    if (['groupedCashDeliveries', 'groupedCashBalance', 'registerGroupedCashDelivery'].includes(input.action)) {
+    if (['groupedCashDeliveries', 'groupedCashBalance', 'registerGroupedCashDelivery', 'settledCashReceiptCandidates', 'requestSettledCashReceipt'].includes(input.action)) {
       if (actor.email !== 'info@granbertafilms.com' && (user?.role !== 'admin' || !hasTeamWorkAccess(user))) deny();
       return groupedCashReceipts.handle(actor, input);
     }
@@ -86,6 +86,10 @@ function createProviderPortalAdminHandler({
       const receipt = (await db.doc(`providerCashReceipts/${receiptId}`).get()).data();
       if (!receipt?.deliveryId) return false;
       const delivery = (await db.doc(`providerCashDeliveries/${id(receipt.deliveryId)}`).get()).data();
+      if (delivery?.mode === require('./settledCashReceipt').settledCashMode) {
+        try { await require('./groupedCashDelivery').createGroupedCashDelivery({ db, timestamp }).load(actor, delivery.id); return true; }
+        catch (error) { if (error.code === 'permission-denied') return false; throw error; }
+      }
       return delivery?.cashAccount === 'general'
         ? require('./generalCashAccess').canAccessGeneralCash(actor.email)
         : delivery?.requestedBy.email === actor.email;

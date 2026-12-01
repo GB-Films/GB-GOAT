@@ -5,6 +5,7 @@ const { projectFinanceAccess } = require('./projectFinanceAccess');
 const { canAccessGeneralCash } = require('./generalCashAccess');
 const { availablePersonalCents } = require('./cashSubdelivery');
 const { isInternalBudgetEstimate } = require('./internalBudgetEstimate');
+const { settledReceiptCurrent, settledCashMode } = require('./settledCashReceipt');
 
 const fail = message => { throw new HttpsError('failed-precondition', message); };
 const deny = () => { throw new HttpsError('permission-denied', 'No tenés permiso para registrar esta entrega de efectivo.'); };
@@ -77,6 +78,11 @@ function createGroupedCashDelivery({ db, timestamp }) {
     ownedProjectCash(access, actor, delivery.cashAccount);
     if (!access.globalAdmin && delivery.applications.some(app => app.projectId !== delivery.sourceProjectId)) deny();
     if (delivery.cashAccount === 'personal' && delivery.requestedBy.email !== actor.email) deny();
+    if (delivery.mode === settledCashMode) {
+      if (!access.globalAdmin) deny();
+      const otherProjects = [...new Set(delivery.applications.map(app => app.projectId))].filter(projectId => projectId !== delivery.sourceProjectId);
+      await Promise.all(otherProjects.map(projectId => projectFinanceAccess({ db, actor, projectId })));
+    }
     return delivery;
   }
   return {
@@ -94,8 +100,14 @@ function createGroupedCashDelivery({ db, timestamp }) {
     async list(actor, input) {
       const uid = id(input.providerId);
       const result = await deliveries.where('providerId', '==', uid).limit(200).get();
-      const records = result.docs.map(snap => snap.data()).filter(delivery =>
+      const visibleByBox = result.docs.map(snap => snap.data()).filter(delivery =>
         delivery.cashAccount === 'general' ? canAccessGeneralCash(actor.email) : delivery.requestedBy.email === actor.email);
+      const visibleByScope = await Promise.all(visibleByBox.map(async record => {
+        if (record.mode !== settledCashMode) return true;
+        try { await load(actor, record.id); return true; }
+        catch (error) { if (error.code === 'permission-denied') return false; throw error; }
+      }));
+      const records = visibleByBox.filter((_, index) => visibleByScope[index]);
       const receipts = await Promise.all(records.map(record => db.doc(`providerCashReceipts/${deliveryReceiptId(record)}`).get()));
       return { deliveries: records.map((record, index) => view(record, receipts[index].data())).sort((a, b) => b.date.localeCompare(a.date)) };
     },
@@ -191,6 +203,7 @@ function createGroupedCashDelivery({ db, timestamp }) {
         const origin = access.get(record.sourceProjectId);
         ownedProjectCash(origin, actor, record.cashAccount);
         if (record.cashAccount === 'personal' && record.requestedBy.email !== actor.email) deny();
+        if (record.mode === settledCashMode) fail('Para esta constancia podés anular la solicitud de firma desde la ficha.');
         if (record.status === 'cancelled') return { status: 'cancelled' };
         const [receipt, movement] = await Promise.all([tx.get(db.doc(`providerCashReceipts/${deliveryReceiptId(record)}`)), tx.get(db.doc(cashMovementPath(record)))]);
         const savedReceipt = receipt.data();
@@ -251,6 +264,7 @@ async function groupedDeliveryCurrent(db, receipt, tx) {
   if (!data || data.status !== 'recorded' || deliveryReceiptId(data) !== receipt.id
     || data.fingerprint !== receipt.paymentFingerprint || data.providerId !== receipt.providerId
     || email(provider.data()?.portalAccessEmail || provider.data()?.personalGoogleAccount?.email) !== receipt.actor.email) return false;
+  if (data.mode === settledCashMode) return settledReceiptCurrent(db, data, tx);
   const paths = [...new Set(data.applications.map(rowPath))];
   const [debit, ...rows] = await Promise.all([read(cashMovementPath(data)), ...paths.map(read)]);
   const liveRows = new Map(rows.map((item, index) => [paths[index], item.data()]));
@@ -259,6 +273,7 @@ async function groupedDeliveryCurrent(db, receipt, tx) {
 
 function view(record, receipt) {
   return { id: record.id, providerId: record.providerId, date: record.date, amountCents: record.amountCents, parts: record.parts,
+    ...(record.mode === settledCashMode ? { receiptsOnly: true } : {}),
     sourceProjectName: record.sourceProjectName, boxLabel: record.boxLabel, status: record.status, kind: record.kind,
     applications: record.applications, receiptId: receipt?.id || '', receiptStatus: receipt?.status || record.receiptStatus || 'preparing',
     fileAvailable: Boolean(receipt?.signing), signed: Boolean(receipt?.proof?.complete), reportedDifference: receipt?.difference?.message || '' };

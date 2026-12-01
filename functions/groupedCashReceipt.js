@@ -3,6 +3,7 @@ const { companySigningAuthority } = require('./providerRepresentation');
 const { administrativeRecordRef, isAdministrativeRecord } = require('./providerAdministrativeRecords');
 const { email, id, text, hash } = require('./providerPortalModel');
 const { createGroupedCashDelivery, groupedDeliveryCurrent, deliveryReceiptId, activeCashReceiptId, view, rowPath } = require('./groupedCashDelivery');
+const { createSettledCashReceipt, settledReceiptCurrent, settledCashMode } = require('./settledCashReceipt');
 
 const titles = {
   payment: 'Recibo de pago en efectivo',
@@ -35,6 +36,7 @@ async function recipientFor({ db, tx, providerId, provider, account }) {
 
 function createGroupedCashReceiptService({ db, timestamp, sign, clock, findAccount }) {
   const ledger = createGroupedCashDelivery({ db, timestamp });
+  const settled = createSettledCashReceipt({ db, timestamp });
   async function request(actor, deliveryId, reissue = false) {
     const delivery = await ledger.load(actor, deliveryId);
     const ref = db.doc(`providerCashDeliveries/${delivery.id}`);
@@ -58,6 +60,9 @@ function createGroupedCashReceiptService({ db, timestamp, sign, clock, findAccou
       if (!current || current.status !== 'recorded') return {};
       const currentId = deliveryReceiptId(current);
       const existing = (await tx.get(receipts.doc(currentId))).data();
+      if (current.mode === settledCashMode && !await settledReceiptCurrent(db, current, tx)) {
+        return { sourceChanged: true, receipt: existing };
+      }
       const canReissue = reissue && existing && ['cancelled', 'replaced'].includes(existing.status) && !existing.proof?.complete;
       if (existing && !canReissue) return { receipt: existing };
       const profile = providerDoc.data();
@@ -94,6 +99,9 @@ function createGroupedCashReceiptService({ db, timestamp, sign, clock, findAccou
       });
       return { receipt };
     });
+    if (result.sourceChanged) return {
+      ...view(delivery, result.receipt), receiptError: 'Algún reintegro cambió desde que preparaste esta solicitud. Revisá el historial de los gastos.',
+    };
     if (result.waiting) return view({ ...delivery, receiptStatus: 'waiting_identity' });
     const receipt = result.receipt;
     if (!receipt || receipt.status !== 'preparing') return view(delivery, receipt);
@@ -119,6 +127,16 @@ function createGroupedCashReceiptService({ db, timestamp, sign, clock, findAccou
   }
   return {
     async handle(actor, input) {
+      if (input.action === 'settledCashReceiptCandidates') return settled.candidates(actor, input);
+      if (input.action === 'requestSettledCashReceipt') {
+        const selection = await settled.reserve(actor, input);
+        const delivery = await ledger.load(actor, selection.id);
+        try {
+          return await request(actor, delivery.id);
+        } catch {
+          return { ...view(delivery), receiptError: 'La selección quedó guardada. Reintentá la solicitud de firma.' };
+        }
+      }
       if (input.action === 'groupedCashDeliveries') return ledger.list(actor, input);
       if (input.action === 'groupedCashDelivery') {
         const record = await ledger.load(actor, input.deliveryId);

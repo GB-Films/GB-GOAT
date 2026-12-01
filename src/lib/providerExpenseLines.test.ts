@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ProviderProjectList } from '../components/ProviderProjectList';
+import { settledCashReceiptReferences } from '../components/SettledCashReceiptForm';
 import { expensePayableEntries } from './expensePayees';
 import { calculateProjectFinance } from './projectFinance';
 import { providerExpenseLines } from './providerExpenseLines';
@@ -13,6 +14,19 @@ const budget = { ...active, activeAreas: [] };
 const advance = (amount: number) => ({ method: 'tercero', amount, thirdPartyPayerId: payerId,
   thirdPartyPayerName: 'Persona de prueba', date: '2026-09-17' });
 const doc = (path: string) => ({ path, fileName: path.split('/').at(-1) });
+test('settled cash receipt selection preserves historical reimbursed references to five expenses from the recipient portfolio', () => {
+  const amounts = [35416.64, 16900, 9700, 12800, 11700];
+  const lines = amounts.flatMap((amount, index) => {
+    const row = expense('settled-' + index, ['', payerId, payerId, 'different-supplier', 'different-supplier'][index], amount,
+      [{ ...advance(amount), id: 'advance-' + index, reimbursedAmount: amount, reimbursements: [
+        { id: 'refund-' + index, amount, cashAccount: 'general' },
+        { id: 'already-grouped-' + index, amount, cashAccount: 'general', cashDeliveryId: 'example' },
+      ] }]);
+    return providerExpenseLines(row, { ...(index === 3 ? budget : active), id: 'project-' + [0, 1, 1, 2, 3][index] },
+      index === 3 ? 'budgetItems' : 'areaExpenses', payerId);
+  });
+  assert.deepEqual(settledCashReceiptReferences(lines, payerId).map(row => row.reimbursementId), amounts.map((_, index) => 'refund-' + index));
+});
 function expense(id: string, providerId: string, total: number, paymentHistory: object[]) {
   return { id, providerId, providerName: 'Proveedor de prueba', total, paymentHistory, area: 'Producción',
     description: `Traslado ${id}`, invoice: doc(`${id}/factura.pdf`), otherReceipts: [doc(`${id}/ticket.pdf`)] };
