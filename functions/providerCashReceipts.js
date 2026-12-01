@@ -4,6 +4,7 @@ const { canReadExpense, deny } = require('./projectReadScope');
 const { hasTeamWorkAccess } = require('./teamWorkAccess');
 const { assertProviderPortalAllowed } = require('./providerAdministrativeRecords');
 const { companySigningAuthority } = require('./providerRepresentation');
+const { CASH_RECEIPT_PDF_LAYOUT } = require('./providerCashReceiptPdf');
 const { id, email, text, hash, list, dateKey } = require('./providerPortalModel');
 const fail = (message, code = 'failed-precondition') => { throw new HttpsError(code, message); };
 async function assertCashReceiptCanChange(db, tx, scope) {
@@ -139,7 +140,7 @@ function createCashReceiptService({ db, sign, timestamp, clock = () => new Date(
             signerName = text(declaration?.content.profile?.name || declaration?.content.profile?.fullName || s.providerName);
           }
           if (!/^\d{7,8}$/.test(signerDni)) fail('Falta el DNI de quien firma. El proveedor debe completar sus datos antes de solicitar el recibo.');
-          const content = { version: 'cash-receipt-v1', ...s.scope, projectName: s.projectName, provider: { name: s.providerName, cuit: text(s.provider.cuit), type: s.provider.type || 'persona' },
+          const content = { version: 'cash-receipt-v1', pdfLayoutVersion: CASH_RECEIPT_PDF_LAYOUT, ...s.scope, projectName: s.projectName, provider: { name: s.providerName, cuit: text(s.provider.cuit), type: s.provider.type || 'persona' },
             signerName, signerDni, payment: s.fact, parts, preparedAt };
           const record = { id: receiptId, kind: 'cash_receipt', providerId: s.fact.providerId, scope: s.scope, paymentKey, paymentFingerprint: s.fingerprint,
             title: `Recibo de efectivo · ${s.projectName} · ${s.fact.date}`, actor: { email: s.signerEmail }, requestedBy: actor,

@@ -1,5 +1,6 @@
 const { HttpsError } = require('firebase-functions/v2/https');
 const { companySigningAuthority } = require('./providerRepresentation');
+const { CASH_RECEIPT_PDF_LAYOUT } = require('./providerCashReceiptPdf');
 const { administrativeRecordRef, isAdministrativeRecord } = require('./providerAdministrativeRecords');
 const { email, id, text, hash } = require('./providerPortalModel');
 const { createGroupedCashDelivery, groupedDeliveryCurrent, deliveryReceiptId, activeCashReceiptId, view, rowPath } = require('./groupedCashDelivery');
@@ -78,7 +79,7 @@ function createGroupedCashReceiptService({ db, timestamp, sign, clock, findAccou
       const scope = { projectId: current.sourceProjectId, collectionName: current.applications[0].collectionName,
         itemId: current.applications[0].itemId, paymentId: current.id };
       const content = {
-        version: 'cash-delivery-v2', ...scope, preparedAt,
+        version: 'cash-delivery-v2', pdfLayoutVersion: CASH_RECEIPT_PDF_LAYOUT, ...scope, preparedAt,
         projectName: current.applications.length === 1 ? current.applications[0].projectName : 'Varios proyectos',
         projectIds: [...new Set(current.applications.map(app => app.projectId))],
         provider: { name: current.providerName, cuit: text(profile.cuit), type: profile.type || 'persona' },
