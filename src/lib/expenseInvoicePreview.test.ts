@@ -18,7 +18,13 @@ test('expense invoices use a scoped preview with an explicit download on desktop
     return stub ? { url: `data:text/javascript,${encodeURIComponent(stub)}`, format: 'module', shortCircuit: true } : next(name, context);
   } });
   const dom = new JSDOM('<div id="app"></div>', { pretendToBeVisual: true, url: 'https://goat.example.test/' });
-  class TestResizeObserver { constructor(private callback: () => void) {} observe() { this.callback(); } disconnect() {} }
+  let viewportWidth = 1120;
+  const resizeCallbacks = new Set<() => void>();
+  class TestResizeObserver {
+    constructor(private callback: () => void) {}
+    observe() { resizeCallbacks.add(this.callback); this.callback(); }
+    disconnect() { resizeCallbacks.delete(this.callback); }
+  }
   class TestIntersectionObserver { constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {} observe() { this.callback([{ isIntersecting: true }]); } disconnect() {} }
   const calls: { name: string; input: Record<string, unknown> }[] = [];
   const image = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -39,7 +45,7 @@ test('expense invoices use a scoped preview with an explicit download on desktop
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
     return [key, descriptor] as const;
   });
-  Object.defineProperties(dom.window.HTMLElement.prototype, { clientWidth: { value: 400 }, clientHeight: { value: 500 }, scrollTo: { value: () => {} } });
+  Object.defineProperties(dom.window.HTMLElement.prototype, { clientWidth: { get: () => viewportWidth }, clientHeight: { value: 500 }, scrollTo: { value: () => {} } });
   dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   dom.window.HTMLDialogElement.prototype.close = function () { this.open = false; };
   const { document } = dom.window;
@@ -81,6 +87,15 @@ test('expense invoices use a scoped preview with an explicit download on desktop
     const pdf = dialog('Vista previa de factura');
     for (let i = 0; i < 25 && !pdf.querySelector('[data-pdf-page="2"]'); i++) await act(() => new Promise(resolve => setTimeout(resolve, 10)));
     assert.ok(pdf.querySelector('[data-pdf-page="2"]'));
+    assert.ok(pdf.classList.contains('max-w-7xl'));
+    assert.equal(pdf.querySelector<HTMLSelectElement>('[aria-label="Ajuste del documento"]')?.value, 'width');
+    const firstPage = pdf.querySelector<HTMLElement>('[data-pdf-page="1"]')!;
+    assert.ok(Math.abs(parseFloat(firstPage.style.width) - (viewportWidth - 16)) < 1);
+    await act(async () => {
+      viewportWidth = 360;
+      resizeCallbacks.forEach(callback => callback());
+    });
+    assert.ok(Math.abs(parseFloat(firstPage.style.width) - (viewportWidth - 16)) < 1);
     assert.equal(pdf.querySelector('a[target="_blank"]'), null);
     assert.equal(calls[0].input.action, 'projectScopedAttachment');
     assert.equal(calls[0].input.fileId, 'one');
