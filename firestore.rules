@@ -466,11 +466,11 @@ service cloud.firestore {
       let auditPath = /databases/$(database)/documents/projects/$(projectId)/activityLog/$(auditId);
       let oldHistory = resource.data.paymentHistory;
       let newHistory = request.resource.data.paymentHistory;
-      let auditIndex = getAfter(auditPath).data.paymentIndex;
-      let oldPayment = oldHistory[auditIndex];
       let audit = getAfter(auditPath).data;
+      let auditIndex = audit.paymentIndex;
+      let oldPayment = oldHistory[auditIndex];
       let nextPayment = action == 'payment_corrected' ? newHistory[auditIndex] : {};
-      let cashChanged = action == 'payment_corrected' && newHistory[auditIndex].diff(oldPayment).affectedKeys().hasAny([
+      let cashChanged = action == 'payment_corrected' && nextPayment.diff(oldPayment).affectedKeys().hasAny([
         'method', 'cashMovementId', 'cashAccount', 'cashBoxLabel', 'paidByEmail', 'paidByName'
       ]);
       let oldCount = oldHistory.size();
@@ -490,16 +490,15 @@ service cloud.firestore {
         && auditIndex < oldCount
         && audit.paymentId == oldPayment.get('id', '')
         && oldPayment.get('cashDeliveryId', '') == ''
+        && canChangePaymentCash(projectId, oldPayment)
         && (
           (action == 'payment_deleted'
             && audit.amount == oldPayment.amount
-            && canChangePaymentCash(projectId, oldPayment)
             && oldPayment.get('reimbursements', []) == []
             && oldHistory.removeAll([oldPayment]) == newHistory
             && oldHistory.removeAll([oldPayment]).size() == oldCount - 1)
           || (action == 'payment_corrected'
             && audit.oldAmount == oldPayment.amount
-            && canChangePaymentCash(projectId, oldPayment)
             && audit.amount == nextPayment.amount
             && nextPayment.get('id', '') == oldPayment.get('id', '')
             && nextPayment.get('cashDeliveryId', '') == ''
@@ -531,11 +530,12 @@ service cloud.firestore {
     function preservesAdminFinancialHistory(projectId, collectionName, itemId, changed) {
       let newHistory = request.resource.data.get('paymentHistory', []);
       let newCount = newHistory is list ? newHistory.size() : 0;
+      let oldCount = storedPaymentCount();
       // Reuse the audit action instead of resolving the same document three
       // times; reimbursement reversals otherwise approach the expression cap.
       let action = financialAuditAction(projectId);
       return !changed.hasAny(['paymentHistory', 'paymentLocked', 'paymentAuthorIds', 'lastFinancialAuditId'])
-        || validPaymentAuditAppend()
+        || (newCount == oldCount + 1 && validPaymentAuditAppend())
         || (
           // Both call sites already require isProjectAdmin before this helper.
           // Avoid evaluating that same ACL twice in complex cash corrections.
@@ -543,10 +543,10 @@ service cloud.firestore {
           && request.resource.data.paymentLocked == true
           && !changed.hasAny(['paymentAuthorIds'])
           && (
-            (newCount == storedPaymentCount() - 1
+            (newCount == oldCount - 1
               && action == 'payment_deleted'
               && validFinancialAudit(projectId, collectionName, itemId, 'payment_deleted'))
-            || (newCount == storedPaymentCount()
+            || (newCount == oldCount
               && ((action == 'payment_corrected'
                   && validFinancialAudit(projectId, collectionName, itemId, 'payment_corrected'))
                 || (action == 'reimbursement_recorded'
