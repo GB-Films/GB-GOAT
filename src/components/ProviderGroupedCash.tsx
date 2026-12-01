@@ -229,7 +229,10 @@ export function GroupedCashHistory({ providerId, deliveryId, recorded, onChanged
     {deliveries.map(delivery => <article key={delivery.id} className="space-y-2 rounded-lg border border-slate-200 p-3 text-xs">
       <div className="flex flex-wrap justify-between gap-2">
         <strong>{delivery.date.split('-').reverse().join('/')} · {ars(delivery.amountCents)} · {delivery.boxLabel} · {delivery.sourceProjectName}</strong>
-        <span className="rounded bg-amber-50 px-2 py-1 text-amber-900">{delivery.status === 'cancelled' ? 'Entrega anulada' : status(delivery.receiptStatus)}</span>
+        <span className={`rounded px-2 py-1 ${delivery.status !== 'cancelled' && delivery.receiptStatus === 'signed'
+          ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900'}`}>
+          {delivery.status === 'cancelled' ? 'Entrega anulada' : status(delivery.receiptStatus)}
+        </span>
       </div>
       {delivery.receiptsOnly && <p className="text-slate-600">Recibo de reintegros registrados</p>}
       <details><summary className="cursor-pointer text-slate-600">{delivery.applications.length} {delivery.applications.length === 1 ? 'aplicación' : 'aplicaciones'}</summary>
