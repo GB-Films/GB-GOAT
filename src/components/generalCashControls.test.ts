@@ -5,12 +5,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { ProviderPaymentForm } from './ProviderPaymentForm';
 import { ProviderFinancialRecordList } from './ProviderFinancialRecordList';
 
-test('un usuario sin permiso General conserva el comprobante de pago y no recibe la opción de efectivo General', () => {
-  const props = { provider: { name: 'Ficticio' }, lines: [{ projectId: 'fake', projectName: 'Ficticio', collectionName: 'areaExpenses', expenseId: 'work', description: 'Ficticio', debt: 100 }], invoices: [], busy: false, uncertain: false, onClose() {}, async onSave() {} };
+test('la ficha conserva el comprobante de transferencia y abre el flujo de efectivo con recibo', () => {
+  const props = { provider: { name: 'Ficticio' }, lines: [{ projectId: 'fake', projectName: 'Ficticio', collectionName: 'areaExpenses', expenseId: 'work', description: 'Ficticio', debt: 100 }], invoices: [], busy: false, uncertain: false, onClose() {}, onCash() {}, async onSave() {} };
   const limited = renderToStaticMarkup(createElement(ProviderPaymentForm, props));
   assert.match(limited, /Comprobante de pago/);
-  assert.doesNotMatch(limited, /Efectivo|Caja General/);
-  assert.match(renderToStaticMarkup(createElement(ProviderPaymentForm, { ...props, canUseGeneralCash: true })), /Efectivo/);
+  assert.doesNotMatch(limited, /Caja General|Caja de efectivo/);
+  assert.match(limited, /Registrar efectivo/);
 });
 
 test('el comprobante compartido conserva lectura pero su anulación de efectivo requiere permiso General', () => {

@@ -82,8 +82,8 @@ export function ProviderFinancePanel({ provider, lines, cashProjects = [], onCha
     try {
       if (!attempt.current.payload) {
         if (!payload) throw Error('Volvé a abrir la carga del pago.');
-        if (payload.method === 'transfer' && !receipt) throw Error('Adjuntá el comprobante de pago.');
-        const reference = payload.method === 'transfer' ? `comprobante-${await providerFileHash(receipt!)}` : `efectivo-${attempt.current.id}`;
+        if (!receipt) throw Error('Adjuntá el comprobante de pago.');
+        const reference = `comprobante-${await providerFileHash(receipt)}`;
         attempt.current.payload = { ...payload, action: 'create', id: attempt.current.id, kind: 'payment', providerId: provider.id,
           reference };
         paymentReceipt.current = receipt;
@@ -104,7 +104,7 @@ export function ProviderFinancePanel({ provider, lines, cashProjects = [], onCha
       <div className="flex flex-wrap gap-2">{(['invoice', 'payment', 'cash', 'other'] as Kind[]).map(value => <button key={value} type="button" disabled={busy || uncertain || kind === 'cash'} onClick={() => start(value)} className={`flex items-center gap-1 rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-40 ${value === 'invoice' ? 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700' : 'border-slate-200 text-slate-700 hover:bg-slate-50'}`}><Plus size={14}/>{value === 'invoice' ? 'Factura' : value === 'payment' ? 'Pago' : value === 'cash' ? 'Registrar efectivo' : 'Comprobante'}</button>)}</div>
     </div>
     {error && <p role="alert" className="rounded bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
-    {kind === 'payment' && <div key={formVersion}><ProviderPaymentForm canUseGeneralCash={canUseGeneralCash} authorizations={provider.type==='persona'?authorizations.filter(a=>a.valid&&a.effectiveRoles.includes('payment')&&a.effectiveRoles.includes('invoice')):[]} provider={provider} lines={expenses} invoices={records} busy={busy} uncertain={uncertain} onClose={() => setKind(null)} onSave={savePayment}/></div>}
+    {kind === 'payment' && <div key={formVersion}><ProviderPaymentForm authorizations={provider.type==='persona'?authorizations.filter(a=>a.valid&&a.effectiveRoles.includes('payment')&&a.effectiveRoles.includes('invoice')):[]} provider={provider} lines={expenses} invoices={records} busy={busy} uncertain={uncertain} onClose={() => setKind(null)} onCash={() => start('cash')} onSave={savePayment}/></div>}
     {kind === 'cash' && <GroupedCashForm providerId={provider.id} projects={cashProjects} lines={lines} canUseGeneral={canUseGeneralCash}
       today={localToday()} onClose={() => setKind(null)} onRecorded={saved => { setDelivery(saved); setKind(null); onChanged?.(); }} />}
     {kind && kind !== 'payment' && kind !== 'cash' && <div key={formVersion}><ProviderDocumentUploadForm kind={kind} lines={expenses} records={records} busy={busy} uncertain={uncertain} onClose={() => setKind(null)} onSave={saveDocument} /></div>}
