@@ -141,4 +141,6 @@ export async function testProviderCashReceipts({ db, admin, deps, manage, portal
   await db.doc(`providerPortalUsers/own/memberships/${providerId}`).update({ status: 'revoked' });
   await assert.rejects(own({ action: 'completeCashReceipt', receiptId: resumed.id }), /No representás/);
   console.log('PASS cash receipts: cash-only; exact ARS/USD/mixed; author/area/team/identity gates; native Sign signature/artifacts; idempotency; cancellation; preparation/verification races; SDK denial; no accounting changes.');
+  const { testSettledCashNative } = await import('./settledCashReceipt.flow.mjs');
+  await testSettledCashNative({ db, deps, request, portal, sign, signActual });
 }
