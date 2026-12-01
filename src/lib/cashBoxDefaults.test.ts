@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { cashMovementOptions, prioritizeAssignedCashBox, resolvePaymentCashBoxChoice } from './cashBoxDefaults';
 import { buildPaymentCashBoxOptions } from './cashBoxes';
 import { PaymentModal } from '../pages/project-detail/PaymentModal';
+import type { Payment } from '../pages/project-detail/types';
 import { CashMovementDialog } from '../pages/project-detail/CashMovementDialog';
 import { canEditExistingPayment } from './projectAccess';
 
@@ -77,20 +78,34 @@ test('the payment form selects personal cash and lists it before General without
   assert.doesNotMatch(paymentHtml('other@example.test').match(/<select[^>]*name="cashBoxId"[\s\S]*?<\/select>/)![0], /value="general"/);
 });
 
-test('the payment history offers edit and cancellation for an advance authored in a permitted area', () => {
-  const ownAdvance = { id: 'payment-example', amount: 40000, method: 'tercero' as const, date: '2026-11-16',
-    thirdPartyPayerId: 'payer-example', thirdPartyPayerName: 'Pagador de prueba',
+test('the payment history offers both actions for each method, with or without an attachment', () => {
+  const own: Payment = { id: 'payment-example', amount: 40000, date: '2026-11-16', detail: '', type: 'total',
     createdBy: 'editor', createdByEmail: 'editor@example.test', correctionVersion: 'a'.repeat(64) };
-  const render = (payment = ownAdvance, permitted = true) => renderToStaticMarkup(createElement(PaymentModal, {
+  const receipt = { fileName: 'pago.pdf', originalFileName: 'pago.pdf', url: 'https://example.test/pago.pdf',
+    path: 'pago.pdf', contentType: 'application/pdf', size: 42, uploadedAt: '2026-11-16', uploadedBy: 'editor@example.test' };
+  const render = (payment: Payment, permitted = true) => renderToStaticMarkup(createElement(PaymentModal, {
     projectId: 'project-example', item: { id: 'expense', total: 40000, paymentHistory: [payment], createdBy: 'another-user' },
     isOpen: true, canManagePayments: permitted, canCorrectOwnPayments: permitted, cashBoxOptions: [],
     canEditPaymentRecord: record => permitted && canEditExistingPayment(false, record, 'editor', 'editor@example.test'),
     paymentType: 'areaExpenses', isDeletingPayment: null, currentUserEmail: 'editor@example.test',
     onClose() {}, onPaymentStateChange() {}, onDeletePayment: async () => {},
   }));
-  assert.match(render(), />Editar<\/button>/);
-  assert.match(render(), /Eliminar mi pago/);
-  for (const html of [render({ ...ownAdvance, createdBy: 'another-user' }), render(ownAdvance, false)]) {
+  const methods: Partial<Payment>[] = [
+    { method: 'otro', paidByEmail: 'legacy-payer@example.test' },
+    { method: 'caja_efectivo', cashAccount: 'personal', cashMovementId: 'own-cash', paidByEmail: 'editor@example.test' },
+    { method: 'tercero', thirdPartyPayerId: 'payer-example', thirdPartyPayerName: 'Pagador de prueba' },
+  ];
+  for (const method of methods) {
+    for (const proof of [null, receipt]) {
+      const html = render({ ...own, ...method, receipt: proof });
+      assert.match(html, />Editar<\/button>/);
+      assert.match(html, /Eliminar mi pago/);
+      assert.equal(html.includes('Ver comprobante'), Boolean(proof));
+    }
+  }
+  for (const html of [render({ ...own, createdBy: 'another-user' }), render(own, false)]) {
     assert.doesNotMatch(html, /Eliminar mi pago|>Editar<\/button>/);
   }
+  assert.doesNotMatch(render({ ...own, method: 'caja_efectivo' }), /Eliminar mi pago/);
+  assert.doesNotMatch(render({ ...own, ...methods[2], reimbursedAmount: 50 }), /Eliminar mi pago/);
 });

@@ -9,6 +9,7 @@ import { getBytes, getMetadata, ref, uploadBytes } from 'firebase/storage';
 const require = createRequire(new URL('../functions/package.json', import.meta.url));
 const admin = require('firebase-admin');
 const { createProviderFinanceHandler } = require('../functions/providerFinance');
+const { createPaymentReceiptVerifier } = require('../functions/paymentReceiptVerification');
 const { createProviderPortalAdminHandler } = require('../functions/providerPortalAdmin');
 const { createProviderPortalHandler } = require('../functions/providerPortal');
 const projectId = 'demo-goat-scope-rules';
@@ -45,7 +46,8 @@ const inspectUpload = async path => {
 const finance = createProviderFinanceHandler({ db, timestamp, readFile: async file =>
   file.projectAttachment ? { base64: 'JVBERg==', contentType: 'application/pdf', fileName: file.path.split('/').pop() } : 'JVBERg==',
   readMetadata: async path => path.includes('/documents/') ? { projectId: 'p', family: 'seguros', uploadedBy: producerEmail }
-    : (await inspectUpload(path)).metadata, inspectUpload });
+    : (await inspectUpload(path)).metadata, inspectUpload,
+  verifyPaymentReceipt: createPaymentReceiptVerifier(app.storage().bucket()) });
 const call = (action, input = {}) => finance({ auth, data: { action, projectId: 'p', ...input } });
 const signing = createProviderPortalAdminHandler({ db, timestamp, sign: {
   projectDocuments: async () => ({ connected: true, url: 'https://example.test/private', documents: [
@@ -56,6 +58,92 @@ const signing = createProviderPortalAdminHandler({ db, timestamp, sign: {
   projectFile: async () => ({ base64: 'JVBERg==' }),
 } });
 const portal = createProviderPortalHandler({ db, timestamp, sign: {} });
+async function testOwnPaymentMethods({ projectRef, row, call, producer, bucket, producerEmail }) {
+  const payerId = 'payment-matrix-payer';
+  await projectRef.firestore.doc(`providers/${payerId}`).set({ type: 'persona', name: 'Persona de prueba' });
+
+  const cases = ['otro', 'caja_efectivo', 'tercero'].flatMap(method =>
+    [false, true].map(withProof => ({ method, withProof })));
+  cases.push(
+    { method: 'otro', withProof: true, legacy: 'transferencia' },
+    { method: 'caja_efectivo', withProof: false, legacy: 'sin-pagador' },
+  );
+  for (const [i, { method, withProof, legacy }] of cases.entries()) {
+    const itemId = `payment-matrix-${i}`, paymentId = `pay-${i}`;
+    const scope = { projectId: 'p', collectionName: 'areaExpenses', itemId, paymentId };
+    const expense = projectRef.collection('areaExpenses').doc(itemId);
+    const seed = row('Arte', 'Utilería', 'supplier');
+    const other = { id: 'other', createdBy: 'owner', amount: 70, method: 'otro' };
+    await expense.set({ ...seed, paymentHistory: [other] });
+    const upload = async name => {
+      const path = `projects/p/areaExpenses/${itemId}/comprobantes/${name}.pdf`;
+      await assertSucceeds(uploadBytes(ref(producer.storage(bucket), path), new Uint8Array([37, 80, 68, 70]), {
+        contentType: 'application/pdf',
+        customMetadata: { ...scope, uploadAccessScope: 'area_editor', uploaderUid: 'producer', originalFileName: `${name}.pdf` },
+      }));
+      return path;
+    };
+    const registered = (await call('registerScopedAreaExpensePayment', {
+      ...scope,
+      expected: { ...seed, id: itemId },
+      amount: 30,
+      date: '2026-10-25T15:00:00.000Z',
+      detail: 'Pago original',
+      method,
+      ...(method === 'tercero' ? { thirdPartyPayerId: payerId } : {}),
+      ...(method === 'caja_efectivo' ? { cashAccount: 'personal' } : {}),
+      ...(withProof ? { path: await upload('original') } : {}),
+    })).expense;
+    assert.equal(registered.paid, true);
+    let opened = registered.paymentHistory[1];
+    assert.equal(opened.createdBy, 'producer');
+    assert.equal(Boolean(opened.receipt), withProof);
+    if (legacy) {
+      const [, stored] = (await expense.get()).data().paymentHistory;
+      if (legacy === 'transferencia') {
+        stored.method = legacy;
+        stored.paidByEmail = 'different-payer@example.test';
+      } else {
+        assert.equal(stored.paidByEmail, producerEmail);
+        delete stored.paidByEmail;
+      }
+      await expense.update({ paymentHistory: [other, stored] });
+      ({ paymentHistory: [, opened] } = (await call('projectScopedSnapshot')).areaExpenses.find(item => item.id === itemId));
+    }
+
+    const receipt = withProof ? {
+      path: await upload('corregido'),
+      url: 'goat-file:' + encodeURIComponent(JSON.stringify({ projectId: 'p', collectionName: 'areaExpenses', itemId, kind: 'payment', fileId: paymentId })),
+    } : undefined;
+    const correction = await call('correctOwnPayment', { ...scope, attemptId: randomUUID(),
+      expectedVersion: opened.correctionVersion, amount: 25, date: '2026-10-26',
+      detail: 'Pago corregido', ...(receipt ? { receipt } : {}) });
+    const edited = correction.paymentHistory[1];
+    assert.equal(edited.amount, 25);
+    assert.equal(edited.detail, 'Pago corregido');
+    assert.equal(edited.date, '2026-10-26');
+    assert.equal(edited.method, legacy === 'transferencia' ? legacy : method);
+    assert.equal(edited.thirdPartyPayerId, opened.thirdPartyPayerId);
+    assert.equal(Boolean(edited.receipt), withProof);
+    assert.equal(correction.paid, false);
+    if (receipt) assert.equal((await call('projectScopedAttachment', { ...scope, kind: 'payment', fileId: paymentId })).fileName, 'corregido.pdf');
+
+    const movement = opened.cashMovementId && projectRef.collection('cashMovements').doc(opened.cashMovementId);
+    if (movement) assert.equal((await movement.get()).data().amount, 25);
+    const cancelled = await call('cancelOwnPayment', { ...scope, attemptId: randomUUID(), expectedVersion: edited.correctionVersion });
+    assert.deepEqual(cancelled.paymentHistory.map(payment => payment.id), [other.id]);
+    assert.equal(cancelled.paid, false);
+    if (movement) assert.equal((await movement.get()).exists, false);
+    const current = (await expense.get()).data();
+    assert.deepEqual(current.paymentHistory, [other]);
+    const audit = (await projectRef.collection('activityLog').doc(current.lastFinancialAuditId).get()).data();
+    assert.equal(audit.previousPayment.amount, 25);
+    assert.equal(audit.previousPayment.receipt?.path, receipt?.path);
+    if (receipt) await assertSucceeds(getBytes(ref(owner.storage(bucket), receipt.path)));
+  }
+  console.log('PASS own payment methods: all six native combinations plus historical transfer and cash, including attachment replacement.');
+}
+
 try {
   await Promise.all([
     db.doc('users/owner').set({ role: 'admin', email: adminEmail }),
@@ -218,6 +306,8 @@ try {
   assert.ok(legacyScope.permissions.allowedTabs.includes('areas'));
   assert.equal(legacyScope.permissions.canEditBudgetAreas, false);
   console.log('PASS project scope: rules, tabs, inherited and excluded categories, projected totals and files, personal cash, supplier intake and live revocation.');
+  await acl.update({ allowedTabs: ['areas'] });
+  await testOwnPaymentMethods({ projectRef, row, call, producer, bucket, producerEmail });
 } finally {
   await env.cleanup();
   await app.delete();

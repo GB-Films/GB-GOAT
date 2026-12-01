@@ -87,7 +87,8 @@ function createOwnPaymentCorrection({ db, timestamp, verifyPaymentReceipt }) {
       if (movementRef && (!movement || movement.type !== 'pago' || movement.sharedRecordId || movement.subdelivery
         || movement.collectionName !== 'areaExpenses' || movement.itemId !== itemId || movement.paymentId !== paymentId
         || (movement.cashAccount || 'personal') !== (payment.cashAccount || 'personal')
-        || email(movement.fromUserEmail) !== email(payment.paidByEmail) || movement.status && movement.status !== 'confirmed'
+        || payment.paidByEmail && email(movement.fromUserEmail) !== email(payment.paidByEmail)
+        || movement.status && movement.status !== 'confirmed'
         || cents(movement.amount) !== cents(payment.amount))) fail('El vínculo con la caja cambió.');
       if (movement?.cashAccount === 'general' && !canAccessGeneralCash(actor.email)) throw new HttpsError('permission-denied', 'Caja General sólo está habilitada para sus responsables.');
       const editsPersonalCash = movement && movement.cashAccount !== 'general';

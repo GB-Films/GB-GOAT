@@ -52,7 +52,10 @@ La anulación retira el pago del saldo activo en una transacción. Si había un
 egreso de caja personal vinculado, también lo revierte. El comprobante y los datos
 anteriores quedan en la auditoría. Si la fila queda sin
 pagos ni movimientos vinculados, Administración puede retirarla con la baja
-auditada existente. `npm run test:provider-finance` cubre este recorrido.
+auditada existente. El comprobante adjunto es opcional en los tres tipos de pago.
+Las pruebas de alcance de proyecto verifican su carga, reemplazo por el autor y
+conservación del archivo en la auditoría al anular. `npm run test:provider-finance`
+cubre los controles de reintegro, caja y recibos firmados.
 
 Publicar primero `manageProviderFinance` y después la interfaz para habilitar
 «Eliminar mi pago».

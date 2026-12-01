@@ -57,7 +57,7 @@ function createOwnPaymentCancellation({ db, timestamp }) {
       }
       if (payment.reimbursements != null && (!Array.isArray(payment.reimbursements) || payment.reimbursements.length)
         || payment.reimbursedAmount && Number(payment.reimbursedAmount) !== 0) fail('Primero hay que revisar los reintegros de este pago.');
-      if (payment.cashAccount === 'general' || payment.paidByEmail && email(payment.paidByEmail) !== actor.email) {
+      if (payment.cashAccount === 'general') {
         fail('Sólo podés anular un egreso de tu propia caja del proyecto.', 'permission-denied');
       }
       if (hash(paymentCorrectionSnapshot(payment)) !== expectedVersion) fail('El pago cambió. Volvé a abrir el historial antes de anularlo.');
@@ -82,12 +82,11 @@ function createOwnPaymentCancellation({ db, timestamp }) {
       const hasSamePersonalMovement = validId(cashRef) && movements.length === 1 && movementDoc.id === cashRef
         && payment.method === 'caja_efectivo' && (payment.cashAccount || 'personal') === 'personal'
         && movement.type === 'pago' && (movement.cashAccount || 'personal') === 'personal'
-        && email(movement.fromUserEmail) === actor.email && email(payment.paidByEmail) === actor.email
+        && email(movement.fromUserEmail) === actor.email && (!payment.paidByEmail || email(payment.paidByEmail) === actor.email)
         && movement.collectionName === collectionName && movement.paymentId === paymentId && typeof movement.amount === 'number'
         && cents(movement.amount) === cents(payment.amount) && !movement.sharedRecordId && !movement.subdelivery
         && (!movement.status || movement.status === 'confirmed');
-      const isWithoutCashMovement = !cashRef && !payment.cashAccount && !movements.length
-        && (isAdvance || !payment.method || payment.method === 'otro');
+      const isWithoutCashMovement = !cashRef && !payment.cashAccount && !movements.length && payment.method !== 'caja_efectivo';
       if (cash.size > 500 || !hasSamePersonalMovement && !isWithoutCashMovement) {
         fail('El movimiento de caja no coincide con el pago. Pedile a Administración que lo revise.');
       }
