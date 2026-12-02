@@ -6090,7 +6090,7 @@ export default function ProjectDetail() {
               <div className="overflow-x-auto">
               <div className="min-w-[1360px]">
                 {/* Header Row */}
-                <div className="grid grid-cols-[minmax(160px,1.45fr)_minmax(180px,1.6fr)_144px_100px_48px_92px_96px_104px_112px_78px] gap-2 border-b border-slate-200 bg-slate-50 px-6 py-3">
+                <div className="grid grid-cols-[minmax(160px,1.45fr)_minmax(180px,1.6fr)_144px_100px_48px_92px_96px_104px_112px_78px] items-center gap-2 whitespace-nowrap border-b border-slate-200 bg-slate-50 px-6 py-1.5 leading-3">
                   <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Proveedor / Concepto</div>
                   <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Descripción Detallada</div>
                   <div className="text-center text-[10px] font-bold uppercase tracking-widest text-slate-400">Factura</div>
@@ -6099,7 +6099,7 @@ export default function ProjectDetail() {
                   <div className="text-right text-[10px] font-bold uppercase tracking-widest text-slate-400">Total</div>
                   <div className="text-center text-[10px] font-bold uppercase tracking-widest text-slate-400">Fecha Pago</div>
                   <div className="text-center text-[10px] font-bold uppercase tracking-widest text-slate-400">Rodaje a Pago</div>
-                  <div className="text-center text-[10px] font-bold uppercase tracking-widest text-slate-400">Otros comprobantes</div>
+                  <div className="text-center text-[10px] font-bold uppercase tracking-widest text-slate-400">Otros Docs</div>
                   <div className="text-center text-[10px] font-bold uppercase tracking-widest text-slate-400">Pagado</div>
                 </div>
 
@@ -6831,7 +6831,7 @@ export default function ProjectDetail() {
 
                   {!isCompactAreas && (
                   <div className="overflow-x-auto">
-                    <div className="grid min-w-[1360px] grid-cols-[minmax(160px,1.45fr)_minmax(180px,1.6fr)_144px_100px_48px_92px_96px_104px_112px_78px] bg-slate-50 border-b border-slate-200 px-6 py-3 gap-2">
+                    <div className="grid min-w-[1360px] grid-cols-[minmax(160px,1.45fr)_minmax(180px,1.6fr)_144px_100px_48px_92px_96px_104px_112px_78px] items-center gap-2 whitespace-nowrap border-b border-slate-200 bg-slate-50 px-6 py-1.5 leading-3">
                       <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Proveedor / Concepto</div>
                       <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Descripcion Detallada</div>
                       <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 text-center">Factura</div>
@@ -6840,7 +6840,7 @@ export default function ProjectDetail() {
                       <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 text-right">Total</div>
                       <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 text-center">Fecha Pago</div>
                       <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 text-center">Rodaje a Pago</div>
-                      <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 text-center">Otros comprobantes</div>
+                      <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 text-center">Otros Docs</div>
                       <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 text-center">Pagado</div>
                     </div>
 
