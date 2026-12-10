@@ -2505,7 +2505,7 @@ export default function ProjectDetail() {
     } finally { areaDeletionPending.current = false; }
   };
 
-  const uploadInvoiceForExpense = async (expense: any, file?: File | null, collectionName: PaymentCollection = 'areaExpenses') => {
+  const uploadInvoiceForExpense = async (expense: any, file?: File | null, collectionName: PaymentCollection = 'areaExpenses', reviewOnly = false) => {
     if (!id || !file || !canManageItemFiles(expense, collectionName)) return;
 
     const fileError = validateInvoiceFile(file);
@@ -2544,6 +2544,8 @@ export default function ProjectDetail() {
           expenseId: expense.id,
           collectionName,
           uploadAccessScope,
+          invoiceReaderUpload: 'v1',
+          ...(reviewOnly ? { invoiceReaderReviewOnly: 'true' } : {}),
           area: expense.area || '',
           areaFolder,
           originalFileName: file.name,
@@ -3031,7 +3033,7 @@ export default function ProjectDetail() {
     }
 
     for (const invoiceFile of invoiceFiles) {
-      await uploadInvoiceForExpense(expense, invoiceFile, collectionName);
+      await uploadInvoiceForExpense(expense, invoiceFile, collectionName, invoiceFiles.length > 1);
     }
   };
 

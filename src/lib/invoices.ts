@@ -1,6 +1,7 @@
 export type ExpenseInvoiceDocument = {
   id?: string;
   portalUploadId?: string;
+  pdfCheckId?: string;
   fileName?: string;
   originalFileName?: string;
   url?: string;

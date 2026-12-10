@@ -400,7 +400,7 @@ service cloud.firestore {
       // Resolve the same role once to keep valid payment appends below the rule expression limit.
       let admin = isProjectAdmin(projectId);
       let changed = request.resource.data.diff(resource.data).affectedKeys();
-      return preservesSharedSupplierRecords() && ((admin
+      return !changed.hasAny(['invoicePdfChecks']) && preservesSharedSupplierRecords() && ((admin
           && validProviderBindingOnUpdate(changed)
           && (preservesPaidExpenseIdentity(changed)
             || validUnpaidAmountCorrection(projectId, 'areaExpenses', expenseId)
@@ -1628,7 +1628,7 @@ service cloud.firestore {
 
       function canUpdateBudgetItem(itemId) {
         let changed = request.resource.data.diff(resource.data).affectedKeys();
-        return preservesSharedSupplierRecords() && ((isProjectAdmin(projectId)
+        return !changed.hasAny(['invoicePdfChecks']) && preservesSharedSupplierRecords() && ((isProjectAdmin(projectId)
           && validProviderBindingOnUpdate(changed)
           && (preservesPaidExpenseIdentity(changed) || validUnpaidAmountCorrection(projectId, 'budgetItems', itemId))
           && (!changed.hasAny(['area'])
@@ -1642,7 +1642,7 @@ service cloud.firestore {
       match /budgetItems/{itemId} {
         allow list: if isProjectAdmin(projectId);
         allow get: if isProjectAdmin(projectId);
-        allow create: if !request.resource.data.keys().hasAny(['sharedInvoices', 'sharedReceipts', 'sharedPaymentIds', 'sharedPaymentRecords', 'thirdPartyPayoutRequired']) && isProjectAdmin(projectId)
+        allow create: if !request.resource.data.keys().hasAny(['sharedInvoices', 'sharedReceipts', 'sharedPaymentIds', 'sharedPaymentRecords', 'thirdPartyPayoutRequired', 'invoicePdfChecks']) && isProjectAdmin(projectId)
           && validProviderBindingOnCreate()
           && !(request.resource.data.area in getAfter(/databases/$(database)/documents/projects/$(projectId)).data.get('activeAreas', []))
           && budgetMembershipAdvancesRevision(projectId)
@@ -1659,7 +1659,7 @@ service cloud.firestore {
         // Expense documents contain private payment and invoice data. Scoped
         // collaborators receive the projection from manageProviderFinance.
         allow get: if isProjectAdmin(projectId);
-        allow create: if !request.resource.data.keys().hasAny(['sharedInvoices', 'sharedReceipts', 'sharedPaymentIds', 'sharedPaymentRecords', 'thirdPartyPayoutRequired']) && (isProjectAdmin(projectId)
+        allow create: if !request.resource.data.keys().hasAny(['sharedInvoices', 'sharedReceipts', 'sharedPaymentIds', 'sharedPaymentRecords', 'thirdPartyPayoutRequired', 'invoicePdfChecks']) && (isProjectAdmin(projectId)
           || canWriteAreaExpense(projectId, request.resource.data.area, request.resource.data.subcategory))
             && validProviderBindingOnCreate()
             && request.resource.data.createdBy == request.auth.uid

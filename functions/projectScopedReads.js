@@ -107,8 +107,13 @@ function paymentDatesVersion(row) {
 function scopedFiles(projectId, collectionName, item) {
   const marker = (file, kind, index = 0, nestedIndex = 0) => file && (file.path || file.url)
     ? { ...fields(file, attachmentFields), fileName: ['invoice', 'invoices'].includes(kind) ? 'Factura' : 'Comprobante',
+      ...(file.portalUploadId && ['invoice', 'invoices'].includes(kind) ? { pdfCheckId: file.portalUploadId } : {}),
       url: token({ projectId, collectionName, itemId: item.id, kind, index, nestedIndex }) } : null;
   const next = fields(item, expenseFields);
+  if (Array.isArray(item.invoicePdfChecks)) {
+    next.invoicePdfChecks = item.invoicePdfChecks.map(check =>
+      fields(check, ['id', 'providerId', 'issues', 'issuer', 'applied', 'number', 'netCents', 'vatCents', 'totalCents']));
+  }
   if (list(item.sharedPaymentRecords).length) next.hasSharedExpensePayments = true;
   next.paymentDatesVersion = paymentDatesVersion(item);
   for (const field of ['sharedInvoices', 'sharedReceipts']) {

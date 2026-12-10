@@ -76,3 +76,22 @@ test('third-party documents keep the same upload, link and removal controls in d
   const removed = render(createElement(ExpenseInvoiceCell, { ...props, item: { ...item, sharedInvoices: [{ id: record.id, fileHidden: true }] } }));
   assert.doesNotMatch(removed, /Quitar factura de este gasto/); assert.match(removed, /Adjuntar factura/); assert.match(removed, /Copiar link/);
 });
+
+test('digital PDF status is visible on the invoice icon and in the mobile document list', () => {
+  const invoice = { pdfCheckId: 'portal-invoice', url: 'goat-file:example', fileName: 'original.pdf' };
+  const check = { id: 'portal-invoice', providerId: 'provider', issuer: 'third_party', number: 'A 00001-00000001',
+    netCents: 10000, vatCents: 2100, totalCents: 12100, applied: true, issues: [] };
+  const item = { providerId: 'provider', total: 100, invoices: [invoice], invoicePdfChecks: [check] };
+  const props = { item, scope, canManage: false, canRemove: false, uploadingInvoice: false, uploadingReceipt: false, generatingLink: false,
+    onUploadInvoice() {}, onUploadReceipt() {}, onRemoveInvoice() {}, onRemoveReceipt() {}, onCreateInvoiceLink() {} };
+  const desktop = renderToStaticMarkup(createElement(ExpenseInvoiceCell, props));
+  assert.match(desktop, /title="Factura verificada · Importe sin IVA/);
+  assert.match(desktop, /lucide-check/);
+  const moved = renderToStaticMarkup(createElement(ExpenseInvoiceCell, { ...props, item: { ...item, total: 90 } }));
+  assert.match(moved, /Factura para revisar/);
+  const invalid = { ...item, invoicePdfChecks: [{ ...check, applied: false, issues: ['issuer_mismatch', 'recipient_mismatch'] }] };
+  const mobile = renderToStaticMarkup(createElement(ExpenseDocumentsPanel, { ...props, item: invalid }));
+  assert.match(mobile, /Datos fiscales a corregir/);
+  assert.match(mobile, /CUIT emisor no coincide/);
+  assert.match(mobile, /CUIT receptor no corresponde/);
+});

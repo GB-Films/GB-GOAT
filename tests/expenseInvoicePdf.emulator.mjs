@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
+import { doc, updateDoc } from 'firebase/firestore';
+import { ref, uploadBytes } from 'firebase/storage';
+
+const require = createRequire(new URL('../functions/package.json', import.meta.url));
+const admin = require('firebase-admin');
+const { PDFDocument, StandardFonts } = require('pdf-lib');
+const { createExpenseInvoiceCheck } = require('../functions/expenseInvoiceCheck');
+const { scopedFiles } = require('../functions/projectScopedReads');
+const { GRAN_BERTA_CUIT, hashFiscalInvoice, readExpenseInvoicePdf } = require('../functions/expenseInvoicePdf');
+const projectId = 'demo-goat-invoice-reader';
+const env = await initializeTestEnvironment({ projectId,
+  firestore: { rules: readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8') },
+  storage: { rules: readFileSync(new URL('../storage.rules', import.meta.url), 'utf8') },
+});
+const app = admin.initializeApp({ projectId });
+const db = app.firestore();
+const root = db.doc('projects/project-fixture');
+const provider = db.doc('providers/provider-fixture');
+const editor = env.authenticatedContext('editor', { email: 'editor@example.test', email_verified: true });
+const owner = env.authenticatedContext('owner', { email: 'owner@example.test', email_verified: true });
+const editorEmail = 'editor@example.test';
+const issuer = '20123456786';
+const vatCents = 2100;
+const base = { area: 'Arte', subcategory: '', providerId: provider.id, providerName: 'Prestador de prueba',
+  total: 60, unitPrice: 30, quantity: 2, paid: false, paymentHistory: [], paymentLocked: false, paymentAuthorIds: [] };
+const metadataByPath = new Map();
+const parseByPath = new Map();
+const pdfByPath = new Map();
+const check = createExpenseInvoiceCheck({ db, timestamp: () => admin.firestore.FieldValue.serverTimestamp(),
+  inspectFile: async path => metadataByPath.get(path), downloadFile: async path => pdfByPath.get(path) || Buffer.from(path),
+  readPdf: async bytes => bytes.subarray(0, 5).toString() === '%PDF-' ? readExpenseInvoicePdf(bytes) : parseByPath.get(bytes.toString()), clock: () => new Date('2026-12-10T20:30:00Z'),
+});
+const folio = count => 'A 00001-' + String(count).padStart(8, '0');
+const payload = (count, overrides = {}) => ({ issuerCuit: issuer, recipientCuit: GRAN_BERTA_CUIT, number: folio(count),
+  totalCents: 12100, vatCents, netCents: 10000, ...overrides });
+
+async function seed(itemId, parsed, row = {}, options = {}) {
+  const { collectionName = 'areaExpenses', external = false, portal = false } = options;
+  const ref = root.collection(collectionName).doc(itemId);
+  const workKey = ['project-fixture', collectionName, itemId].join('/');
+  await ref.set({ ...base, ...row });
+  const before = await ref.get();
+  const sha256 = 'a'.repeat(64);
+  const path = portal ? 'providerPortalUploads/' + provider.id + '/' + sha256 + '/invoice'
+    : 'projects/project-fixture/areas/arte/facturas/' + itemId + '.pdf';
+  const file = { ...(!portal ? { id: 'invoice-' + itemId } : {}), path, contentType: 'application/pdf', uploadedBy: external ? 'provider_public_link' : editorEmail,
+    ...(portal ? { portalUploadId: 'portal-upload-' + itemId } : {}) };
+  const metadata = { areaFolder: 'arte', projectId: 'project-fixture', collectionName, expenseId: itemId,
+    ...(external ? { token: 'upload-token' } : { uploaderUid: 'editor', uploadedBy: editorEmail, uploadAccessScope: 'area_editor', invoiceReaderUpload: 'v1' }) };
+  metadataByPath.set(path, { contentType: 'application/pdf', size: '900', generation: '123', metadata });
+  parseByPath.set(path, parsed);
+  if (portal) await db.doc('providerPortalInvoiceUploads/' + file.portalUploadId).set({ providerId: provider.id, workKey, path, sha256, status: 'active' });
+  await ref.update({ invoice: file, invoices: [file] });
+  const after = await ref.get();
+  const event = { data: { before, after }, params: { projectId: 'project-fixture', collectionName, itemId } };
+  const run = () => check(event).then(() => ref.get()).then(snap => snap.data());
+  return { ref, run, file, workKey };
+}
+
+try {
+  await Promise.all([
+    root.set({ name: 'Proyecto de prueba', activeAreas: ['Arte'], createdBy: 'owner', collaboratorEmails: [editorEmail] }),
+    provider.set({ type: 'persona', cuit: '20-12345678-6' }),
+    db.doc('users/editor').set({ role: 'jefe_produccion', email: editorEmail }),
+    db.doc('users/owner').set({ role: 'admin', email: 'owner@example.test' }),
+    root.collection('collaborators').doc(editorEmail).set({ role: 'jefe_produccion', allowedTabs: ['areas'], allowedCategories: ['Arte'], canEditBudgetAreas: true }),
+  ]);
+  const originalInvoice = payload(1, { netCents: 20000000, vatCents: 4200000, totalCents: 24200000 });
+  const original = await seed('original', originalInvoice);
+  const pdf = await PDFDocument.create();
+  const page = pdf.addPage([600, 800]);
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  [
+    'A COD. 001 FACTURA', 'Punto de Venta: 00001 Comp. Nro: 00000001', 'CUIT EMISOR: ' + issuer,
+    'CUIT RECEPTOR: ' + GRAN_BERTA_CUIT, 'Importe Neto Gravado: $ 200000,00',
+    'IVA 21%: $ 42000,00', 'Importe Total: $ 242000,00', 'CAE: 98765432101234',
+  ].forEach((text, index) => page.drawText(text, { x: 30, y: 770 - 24 * index, font, size: 12 }));
+  pdfByPath.set(original.file.path, Buffer.from(await pdf.save()));
+  await Promise.all([original.run(), original.run()]);
+  const result = (await original.ref.get()).data();
+  assert.equal(result.total, 200000);
+  assert.equal(result.unitPrice, 100000);
+  assert.equal(result.quantity, 2);
+  assert.deepEqual(result.invoicePdfChecks[0].issues, []);
+  assert.equal(result.invoicePdfChecks[0].vatCents, 4200000);
+  assert.deepEqual(result.paymentHistory, []);
+  assert.equal((await root.collection('activityLog').get()).size, 1);
+  assert.equal((await db.doc('expenseInvoicePdfApplications/' + hashFiscalInvoice(payload(1))).get()).data().workKey, original.workKey);
+
+  for (const context of [editor, owner]) {
+    const clientRef = doc(context.firestore(), original.ref.path);
+    await assertFails(updateDoc(clientRef, { invoicePdfChecks: [] }));
+  }
+  const realStoragePath = 'projects/project-fixture/areas/arte/facturas/storage-auth.pdf';
+  const upload = overrides => uploadBytes(ref(editor.storage(), realStoragePath), new Uint8Array([37, 80, 68, 70]), {
+    contentType: 'application/pdf', customMetadata: { area: 'Arte', areaFolder: 'arte', projectId: 'project-fixture',
+      collectionName: 'areaExpenses', expenseId: 'original', uploadAccessScope: 'area_editor', uploaderUid: 'editor',
+      uploadedBy: editorEmail, invoiceReaderUpload: 'v1', ...overrides },
+  });
+  await assertFails(upload({ uploadedBy: 'owner@example.test' }));
+  await assertSucceeds(upload({}));
+
+  const duplicate = await seed('duplicate', originalInvoice);
+  assert.deepEqual((await duplicate.run()).invoicePdfChecks[0].issues, ['duplicate']);
+  const paid = await seed('paid', payload(2), { paid: true, paymentHistory: [{ id: 'payment', amount: 60 }] });
+  assert.equal((await paid.run()).total, 60);
+  assert.deepEqual((await paid.run()).invoicePdfChecks[0].issues, ['payment_exists']);
+  const changed = await seed('changed', payload(3));
+  await changed.ref.update({ total: 90, unitPrice: 45 });
+  assert.deepEqual((await changed.run()).invoicePdfChecks[0].issues, ['expense_changed']);
+  assert.equal((await changed.run()).total, 90);
+  const multiple = await seed('multiple', payload(4), { sharedInvoices: [{ id: 'existing', amountCents: 6000 }] });
+  assert.deepEqual((await multiple.run()).invoicePdfChecks[0].issues, ['multiple_invoices']);
+  const bulk = await seed('bulk-first-file', payload(14));
+  metadataByPath.get(bulk.file.path).metadata.invoiceReaderReviewOnly = 'true';
+  assert.deepEqual((await bulk.run()).invoicePdfChecks[0].issues, ['batch_review']);
+  assert.equal((await bulk.run()).total, 60);
+  const mismatch = await seed('recipient', payload(5, { recipientCuit: issuer }));
+  assert.deepEqual((await mismatch.run()).invoicePdfChecks[0].issues, ['recipient_mismatch']);
+  const portal = await seed('portal', payload(6), {}, { portal: true });
+  const portalExpense = await portal.run();
+  assert.deepEqual(portalExpense.invoicePdfChecks[0].issues, ['confirm_external']);
+  const portalProjection = scopedFiles('project-fixture', 'areaExpenses', { ...portalExpense, id: portal.ref.id });
+  assert.equal(portalProjection.invoices[0].pdfCheckId, portalProjection.invoicePdfChecks[0].id);
+  assert.equal(portalProjection.invoices[0].path, undefined);
+  const link = await seed('public', payload(7), {}, { external: true });
+  assert.deepEqual((await link.run()).invoicePdfChecks[0].issues, ['confirm_external']);
+  const inactive = await seed('out-of-scope', payload(8), { area: 'Privada' });
+  assert.deepEqual((await inactive.run()).invoicePdfChecks[0].issues, ['confirm_external']);
+  const unlinked = await seed('unlinked', payload(9), { providerId: '' });
+  assert.deepEqual((await unlinked.run()).invoicePdfChecks[0].issues, ['no_provider']);
+  const scan = await seed('scan', { issue: 'no_text' });
+  assert.deepEqual((await scan.run()).invoicePdfChecks[0].issues, ['no_text']);
+  const replaced = await seed('removed', payload(10));
+  await replaced.ref.update({ invoice: null, invoices: [] });
+  assert.equal((await replaced.run()).invoicePdfChecks, undefined);
+
+  const thirdCuit = '27274553409';
+  const third = await seed('third-party', payload(11, { issuerCuit: thirdCuit }), { thirdPartyPayoutRequired: true });
+  const unauthorized = await seed('unauthorized-party', payload(12, { issuerCuit: thirdCuit }));
+  await db.doc('providerPortalDeclarations/third-party').set({ kind: 'third_party', providerId: provider.id, status: 'active',
+    effectiveRoles: ['invoice', 'payment'], proof: { complete: true, signedPdfSha256: 'proof-sha' },
+    content: { termsVersion: 'third-party-v5', validity: 'until_revoked', workKeys: [third.workKey], party: { cuit: thirdCuit, holderCuit: thirdCuit } } });
+  assert.equal((await third.run()).invoicePdfChecks[0].issuer, 'third_party');
+  assert.equal((await third.run()).total, 100);
+  assert.deepEqual((await unauthorized.run()).invoicePdfChecks[0].issues, ['issuer_mismatch']);
+
+  const native = await seed('native-duplicate', payload(13));
+  await db.doc('providerFiscalKeys/' + hashFiscalInvoice(payload(13))).set({ recordId: 'existing-financial-record' });
+  assert.deepEqual((await native.run()).invoicePdfChecks[0].issues, ['duplicate']);
+  console.log('PASS invoice PDF review: scoped and external uploads, trusted metadata, native and row dedupe, certified third party, safe imports, idempotent audit, consistent totals.');
+} finally {
+  await env.cleanup();
+  await app.delete();
+}

@@ -8,10 +8,11 @@ import { ProjectDialog } from './ProjectDialog';
 const ignore = () => {};
 const noFields: [] = [];
 
-function InvoicePreview({ source, onClose, relatedActions }: {
+function InvoicePreview({ source, onClose, relatedActions, review }: {
   source: InvoicePreviewSource;
   onClose: () => void;
   relatedActions?: ReactNode;
+  review?: ReactNode;
 }) {
   const [file, setFile] = useState<{ name: string; url: string; type: string } | null>(null);
   const [error, setError] = useState('');
@@ -57,6 +58,7 @@ function InvoicePreview({ source, onClose, relatedActions }: {
       <p title={name} className="min-w-0 flex-1 truncate text-xs text-slate-600">{name}</p>
       {relatedActions}
     </div>
+    {review}
     {error ? <div className="space-y-3 rounded-lg bg-slate-50 p-4 text-sm">
       <p role="alert" className="text-rose-800">{error}</p>
       <div className="flex flex-wrap gap-3">
@@ -74,13 +76,14 @@ function InvoicePreview({ source, onClose, relatedActions }: {
   </ProjectDialog>;
 }
 
-export function InvoicePreviewButton({ source, label, title, className, children, relatedActions }: {
+export function InvoicePreviewButton({ source, label, title, className, children, relatedActions, review }: {
   source: InvoicePreviewSource;
   label: string;
   title?: string;
   className: string;
   children: ReactNode;
   relatedActions?: ReactNode;
+  review?: ReactNode;
 }) {
   const [opened, setOpened] = useState<InvoicePreviewSource | null>(null);
   return <>
@@ -88,6 +91,6 @@ export function InvoicePreviewButton({ source, label, title, className, children
       onClick={event => { event.stopPropagation(); setOpened(source); }}>
       {children}
     </button>
-    {opened && createPortal(<InvoicePreview source={opened} onClose={() => setOpened(null)} relatedActions={relatedActions} />, document.body)}
+    {opened && createPortal(<InvoicePreview source={opened} onClose={() => setOpened(null)} relatedActions={relatedActions} review={review} />, document.body)}
   </>;
 }

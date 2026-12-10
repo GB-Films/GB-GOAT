@@ -6,6 +6,7 @@ import { getExpenseInvoices, getInvoiceDocumentKey, type ExpenseInvoiceDocument 
 import { ProviderProfileButton } from '../../components/ProviderProfileButton';
 import { SharedExpenseInvoices } from '../../components/SharedExpenseInvoices';
 import { InvoicePreviewButton } from './InvoicePreviewButton';
+import { InvoicePdfBadge, InvoicePdfDetails, invoicePdfStatus } from './InvoicePdfStatus';
 import { ProjectDialog } from './ProjectDialog';
 import type { ProjectDocumentScope } from '../../lib/providerFinance';
 import { sharedInvoiceReferences } from '../../lib/sharedExpenseInvoices';
@@ -61,6 +62,9 @@ export function ExpenseInvoiceCell({
   }, [invoiceCount]);
 
   const singleInvoice = invoices.length === 1 ? invoices[0] : null;
+  const singleStatus = singleInvoice ? invoicePdfStatus(item, singleInvoice) : null;
+  const statuses = invoices.map(invoice => invoicePdfStatus(item, invoice));
+  const groupStatus = statuses.find(status => status?.tone === 'error') || statuses.find(status => status?.tone === 'review');
 
   return (
     <>
@@ -70,11 +74,13 @@ export function ExpenseInvoiceCell({
         <>
           <InvoicePreviewButton
             source={{ invoice: singleInvoice, scope }}
-            label={item.thirdPartyPayoutRequired ? 'Ver factura de tercero' : 'Ver factura'}
-            className={cn('flex h-7 w-7 shrink-0 items-center justify-center rounded border transition-all', invoiceColors)}
-            title={`${item.thirdPartyPayoutRequired ? 'Factura de tercero · ' : ''}${singleInvoice.originalFileName || singleInvoice.fileName || 'Ver factura'}`}
+            label={singleStatus?.tooltip || (item.thirdPartyPayoutRequired ? 'Ver factura de tercero' : 'Ver factura')}
+            className={cn('relative flex h-7 w-7 shrink-0 items-center justify-center rounded border transition-all', invoiceColors)}
+            title={singleStatus?.tooltip || (item.thirdPartyPayoutRequired ? 'Factura de tercero · ' : '') + (singleInvoice.originalFileName || singleInvoice.fileName || 'Ver factura')}
+            review={<InvoicePdfDetails status={singleStatus} />}
           >
             <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+            <InvoicePdfBadge status={singleStatus} />
           </InvoicePreviewButton>
           {canRemove && (
             <button
@@ -93,11 +99,12 @@ export function ExpenseInvoiceCell({
           type="button"
           onClick={() => setShowInvoiceList(true)}
           className={cn('relative flex h-7 min-w-8 shrink-0 items-center justify-center gap-1 rounded border px-1.5 transition-all', invoiceColors)}
-          title={`Ver ${invoiceCount} facturas`}
+          title={groupStatus?.tooltip || ('Ver ' + invoiceCount + ' facturas')}
           aria-haspopup="dialog"
         >
           <FileText className="h-3.5 w-3.5" />
           <span className="text-[9px] font-black">{invoiceCount}</span>
+          <InvoicePdfBadge status={groupStatus || null} />
         </button>
       ) : !canManage && invoiceCount === 0 ? (
         <span className="text-[9px] font-bold uppercase tracking-widest text-slate-300">Sin factura</span>
@@ -155,7 +162,9 @@ export function ExpenseInvoiceCell({
                   </div>
                 </div>
                 <InvoicePreviewButton source={{ invoice, scope }} label={`Ver ${invoice.originalFileName || invoice.fileName || `factura ${index + 1}`}`}
-                  className="rounded border border-emerald-100 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-600 hover:text-white">
+                  title={statuses[index]?.tooltip} review={<InvoicePdfDetails status={statuses[index]} />}
+                  className="relative rounded border border-emerald-100 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-600 hover:text-white">
+                  <InvoicePdfBadge status={statuses[index]} />
                   Ver
                 </InvoicePreviewButton>
                 {canRemove && (
