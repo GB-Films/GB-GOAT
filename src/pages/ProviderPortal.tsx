@@ -359,7 +359,14 @@ export default function ProviderPortal() {
       )}
       {tab === "Facturas" && (
         <section className="space-y-3">
-          <div><h2 className="text-lg font-semibold">Tus facturas</h2><p className="mt-1 text-sm text-slate-600">Elegí un trabajo para adjuntar su factura. Las facturas ya cargadas se pueden descargar desde acá.</p></div>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-semibold">Tus facturas</h2>
+              <p className="mt-1 text-sm text-slate-600">Consultá y descargá las facturas de tus trabajos.</p>
+              {view?.provider.type === 'persona' && <p className="mt-1 text-sm text-slate-600">Si otra persona emitió la factura, podés cargarla antes o después de firmar la autorización para que cobre por vos.</p>}
+            </div>
+            {view?.provider.type === 'persona' && <button type="button" className="portal-button" onClick={reviewThirdParty}>Quién factura y cobra por mí <ArrowRight className="size-4" aria-hidden="true" /></button>}
+          </div>
           {invoiceNotice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{invoiceNotice}</p>}
           {!view && <p className={box + ' text-sm text-slate-500'}>{!hasLoaded ? 'Cargando tus facturas…' : 'Tus facturas aparecerán al habilitar la ficha de proveedor.'}</p>}
           {view && <div key={`${user?.uid}/${providerId}`}><ProviderInvoiceUpload providerId={providerId} works={view.works} onUploaded={async () => { setInvoiceNotice(''); return load(); }} /></div>}

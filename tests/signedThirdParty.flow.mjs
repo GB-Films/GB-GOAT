@@ -121,6 +121,11 @@ export async function testSignedThirdParty({ db, deps, own, adminCall, signActua
       assert(chosen, `el tercero ${source} aparece entre los datos reutilizables`);
       assert.deepEqual(Object.keys(chosen).sort(), ['party', 'source']);
       const workKey = newWorks[index].path.replace(/^projects\//, '');
+      const file = { base64: Buffer.from(`%PDF-third-party-${source}`).toString('base64'), contentType: 'application/pdf', fileName: 'factura.pdf' };
+      const upload = () => own({ action: 'uploadInvoice', providerId: original.providerId, workKey, attemptId: `invoice-third-party-${source}`, file });
+      if (index === 0) assert.equal((await upload()).uploaded, true, 'el proveedor puede adjuntar antes de firmar');
+      const beforeSigning = (await newWorks[index].get()).data();
+      assert.equal(beforeSigning.thirdPartyPayoutRequired, undefined);
       const input = { action: 'prepareThirdParty', providerId: original.providerId, attemptId: `reuse-details-${source}`,
         ...chosen.party, roles: ['invoice', 'payment'], workKeys: [workKey], responsibilityConfirmed: true };
       if (source === 'signed') await assert.rejects(own(input), /Ingresá el CBU o CVU/);
@@ -128,11 +133,14 @@ export async function testSignedThirdParty({ db, deps, own, adminCall, signActua
       temporaryDeclarations.push(next.id);
       assert.equal(next.content.party.alias, alias);
       assert.deepEqual(next.content.workKeys, [workKey]);
-      assert.deepEqual((await newWorks[index].get()).data(), work, 'preparar no autoriza todavía');
+      assert.deepEqual((await newWorks[index].get()).data(), beforeSigning, 'preparar no autoriza todavía');
       await signActual(next);
       const signed = await own({ action: 'completeDeclaration', providerId: original.providerId, declarationId: next.id });
       assert.equal(signed.status, 'active');
-      assert.deepEqual((await newWorks[index].get()).data(), { ...work, thirdPartyPayoutRequired: true });
+      assert.deepEqual((await newWorks[index].get()).data(), { ...beforeSigning, thirdPartyPayoutRequired: true });
+      if (index === 1) assert.equal((await upload()).uploaded, true, 'el proveedor también puede adjuntar después de firmar');
+      const downloaded = await own({ action: 'download', providerId: original.providerId, workKey, kind: 'invoice', index: 0 });
+      assert.equal(downloaded.base64, file.base64);
       assert.deepEqual((await newWorks[2].get()).data(), work, 'la firma no alcanza a otro trabajo del mismo proyecto');
     }
     const revoke = { action: 'revokeThirdParty', providerId: original.providerId, declarationId: legacy.id };

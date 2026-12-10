@@ -112,7 +112,6 @@ function createPortalInvoiceUpload({ db, sign, timestamp }) {
         if (!e || e.providerId !== providerId) throw new HttpsError('permission-denied', 'Este trabajo no pertenece a tu ficha. Actualizá tus trabajos.');
         if (!project || !M.ownExpense(e, project, ref.path)) M.fail('Este trabajo cambió de área. Actualizá tus trabajos antes de cargar la factura.');
         if ((e.portalInvoiceRevision || 0) !== invoiceRevision) M.fail('La factura cambió. Actualizá Facturas y elegí nuevamente el archivo.');
-        if (e.thirdPartyPayoutRequired) M.fail('La factura del tercero se carga por administración con la declaración firmada. Contactá a producción.');
         const invoices = M.expenseInvoices(e);
         const upload = uploadSnap.data();
         const sameUpload = upload?.status !== 'removed' && invoices.length === 1 && invoices[0].portalUploadId === portalUploadId
@@ -127,6 +126,7 @@ function createPortalInvoiceUpload({ db, sign, timestamp }) {
         if (uploadSnap.exists && !reload) M.fail('Esta carga ya fue registrada y el trabajo cambió. Actualizá Facturas o contactá a producción.');
         if (!result) return null;
         if (result.portalUploadId !== portalUploadId || result.path !== path || result.sha256 !== sha256) M.fail('No pudimos comprobar el archivo. Volvé a elegir la factura.');
+        // Attaching a file and authorizing a third-party payment are independent operations.
         tx.update(ref, { invoices: [...M.list(e.invoices), { ...result, uploadedAt: new Date().toISOString(), uploadedByUid: actor.uid }], updatedAt: timestamp() });
         if (reload) tx.update(uploadRef, { status: 'active', revision: (upload.revision || 1) + 1, restoredAt: timestamp() });
         else tx.create(uploadRef, { workKey, providerId, actor, path, sha256, status: 'active', revision: 1, createdAt: timestamp() });

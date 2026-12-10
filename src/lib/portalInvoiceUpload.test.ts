@@ -11,7 +11,8 @@ const file = new File(['%PDF-fixture'], 'factura.pdf', { type: 'application/pdf'
 test('upload requires a selected empty work, accepts phone PDFs without MIME and rejects unsupported/oversized files', async () => {
   assert.equal(invoiceFileType(new File(['%PDF-x'], 'factura.PDF')), 'application/pdf');
   for (const f of [new File(['x'], 'f.heic', { type: 'image/heic' }), new File([], 'f.pdf'), { name: 'f.pdf', type: 'application/pdf', size: 2097153 }]) assert.throws(() => invoiceFileType(f));
-  for (const w of [undefined, { ...work, invoiceCount: 1 }, { ...work, hasInvoice: true }, { ...work, thirdPartyPayoutRequired: true }]) assert(invoiceWorkUnavailable(w));
+  for (const w of [undefined, { ...work, invoiceCount: 1 }, { ...work, hasInvoice: true, thirdPartyPayoutRequired: true }]) assert(invoiceWorkUnavailable(w));
+  assert.equal(invoiceWorkUnavailable({ ...work, thirdPartyPayoutRequired: true }), '');
   let requests = 0;
   await assert.rejects(submitPortalInvoice({ providerId: 'p', work: { ...work, hasInvoice: true }, file, attemptId: 'a' }, {
     verifySession: async () => {}, read: async () => 'bytes', request: async () => { requests++; },
@@ -25,7 +26,7 @@ test('stale Google session stops before file read; explicit verification allows 
   } }) };
   const deps = { verifySession: () => verifyRegistrationSession(() => user, user), read: async () => { reads++; return 'bytes'; },
     request: async (input: any) => { sends++; assert.equal(input.workKey, work.key); assert.equal(input.file.fileName, file.name); return { uploaded: true }; } };
-  const input = { providerId: 'p', work, file, attemptId: 'stable-attempt' };
+  const input = { providerId: 'p', work: { ...work, thirdPartyPayoutRequired: true }, file, attemptId: 'stable-attempt' };
   await assert.rejects(submitPortalInvoice(input, deps), e => portalInvoiceFailure(e).verify === true);
   assert.equal(reads, 0); assert.equal(sends, 0);
   fresh = true;

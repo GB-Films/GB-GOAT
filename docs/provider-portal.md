@@ -20,7 +20,9 @@ permisos ni operaciones del servidor.
 
 ### Carga de facturas desde Mi proveedor
 
-En **Facturas**, el proveedor elige proyecto y trabajo, selecciona PDF/JPG/PNG de hasta 2 MB y pulsa **Cargar factura**. Se admite una carga únicamente si ese trabajo no tiene factura anterior, en `invoice`, `invoices` ni `sharedInvoices`. La disponibilidad no se decide por autor ni por estado de pago. Otros trabajos del mismo proyecto pueden tener sus propias facturas. Una factura de tercero conserva su circuito administrativo contra la declaración firmada.
+En **Facturas**, el proveedor elige proyecto y trabajo, selecciona PDF/JPG/PNG de hasta 2 MB y pulsa **Cargar factura**. Se admite una carga únicamente si ese trabajo no tiene factura anterior, en `invoice`, `invoices` ni `sharedInvoices`. La disponibilidad no se decide por autor ni por estado de pago. Otros trabajos del mismo proyecto pueden tener sus propias facturas.
+
+El proveedor puede adjuntar una factura emitida por un tercero antes o después de firmar su autorización. En **Facturas → Quién factura y cobra por mí** accede a la autorización. El archivo queda disponible para revisión en la fila del gasto. Para registrar un pago a un tercero sigue haciendo falta la declaración vigente que cubra ese trabajo, su cuenta declarada y el vínculo con la factura del emisor autorizado.
 
 Si la sesión necesita renovarse, se conserva el archivo elegido y se ofrece **Verificar con Google** desde un clic explícito, antes de volver a cargar. No se abre una ventana de Google automáticamente después de leer el archivo. Los errores distinguen sesión, ventana bloqueada, formato/tamaño, lectura, conexión y factura existente. Se informa éxito sólo con confirmación del servidor.
 

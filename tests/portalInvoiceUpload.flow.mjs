@@ -30,7 +30,12 @@ export async function testPortalInvoiceUpload({ db, portal, request, sign, env, 
     await assert.rejects(actor(input(id)), e => e.code === 'already-exists');
     assert.deepEqual((await expenseRef(id).get()).data(), prior);
   }
-  await assert.rejects(actor(input('third')), /tercero/);
+  const thirdBefore = (await expenseRef('third').get()).data();
+  assert.equal((await actor(input('third'))).uploaded, true);
+  const { invoices: thirdInvoices, updatedAt: thirdUpdatedAt, ...thirdFinancial } = (await expenseRef('third').get()).data();
+  assert.equal(thirdInvoices.length, 1);
+  assert.deepEqual(thirdFinancial, thirdBefore, 'upload preserves the third-party flag and payment history');
+  await assert.rejects(actor(input('third', 'another-third-party-file')), e => e.code === 'already-exists');
   await assert.rejects(actor(input('foreign')), e => e.code === 'permission-denied');
   await expenseRef('mirror', 'budgetItems').set(base);
   await assert.rejects(actor(input('mirror', 'mirror', 'budgetItems')), /cambió de área/);
