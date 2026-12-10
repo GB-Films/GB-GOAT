@@ -22,6 +22,7 @@ const messages: Record<string, string> = {
   multiple_invoices: 'Hay más de una factura en la fila. Revisá cuánto corresponde aplicar.',
   batch_review: 'Se eligieron varios archivos juntos. Revisá cuánto corresponde aplicar a esta fila.',
   payment_exists: 'La fila ya tiene historial de pagos. Revisá el importe antes de corregir la partida.',
+  amount_mismatch: 'El importe de la factura difiere del importe cargado. Se conservó el valor de la fila.',
   expense_changed: 'La fila cambió desde que se adjuntó el archivo. Compará el importe leído con el actual.',
   confirm_external: 'La carga requiere revisión de Producción. Compará el importe leído con el de la fila.',
   quantity_precision: 'El importe no se puede distribuir entre la cantidad actual a dos decimales.',
@@ -38,14 +39,17 @@ const format = (cents: number) => currency.format(cents / 100);
 export function invoicePdfStatus(item: InvoiceRow, invoice: ExpenseInvoiceDocument) {
   const check = item.invoicePdfChecks?.find(row => row.id === (invoice.id || invoice.portalUploadId || invoice.pdfCheckId) && row.providerId === (item.providerId || ''));
   if (!check) return null;
-  const issues = [...check.issues];
-  if (!issues.length && check.netCents !== undefined && moneyCents(item.total) !== check.netCents) issues.push('expense_changed');
+  const rowCents = typeof item.total === 'number' && Number.isFinite(item.total) ? moneyCents(item.total) : undefined;
+  const differs = check.netCents !== undefined && rowCents !== undefined && rowCents !== check.netCents;
+  const issues = check.issues.filter(issue => issue !== 'amount_mismatch' || differs || rowCents === undefined);
+  if (!issues.length && differs) issues.push('amount_mismatch');
   const mismatch = issues.includes('issuer_mismatch') || issues.includes('recipient_mismatch');
   const tone = mismatch ? 'error' : issues.length ? 'review' : 'ok';
   const title = mismatch ? 'Datos fiscales a corregir' : issues.length ? 'Factura para revisar' : 'Factura verificada';
   const details = issues.map(issue => messages[issue] || 'Revisá los datos de la factura.');
   const amount = check.netCents === undefined ? '' : 'Importe sin IVA ' + format(check.netCents);
-  return { check, tone, title, details, amount, tooltip: [title, ...details, amount].filter(Boolean).join(' · ') } as const;
+  const rowAmount = differs ? 'Importe de la fila ' + format(rowCents) : '';
+  return { check, tone, title, details, amount, rowAmount, tooltip: [title, ...details, amount, rowAmount].filter(Boolean).join(' · ') } as const;
 }
 
 type InvoicePdfStatus = ReturnType<typeof invoicePdfStatus>;
@@ -71,6 +75,7 @@ export function InvoicePdfDetails({ status }: { status: InvoicePdfStatus }) {
       <strong>{status.title}</strong>
       {check.number && <span>{check.number}</span>}
       {status.amount && <span className="font-semibold">{status.amount}</span>}
+      {status.rowAmount && <span>{status.rowAmount}</span>}
       {check.totalCents !== undefined && check.vatCents !== undefined && check.vatCents > 0 &&
         <span>IVA {format(check.vatCents)} · Total {format(check.totalCents)}</span>}
       {check.issuer === 'third_party' && <span>Emisor autorizado para este trabajo</span>}

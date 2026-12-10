@@ -143,6 +143,7 @@ function createExpenseInvoiceCheck({ db, inspectFile, downloadFile, timestamp, r
           else if (cents(row.total) !== parsed.netCents) {
             if (protectedRow(row)) issues.push('payment_exists');
             else if ((providerChanged && previous.has(id)) || amountVersion(row) !== amountVersion(after)) issues.push('expense_changed');
+            else if (row.total !== 0) issues.push('amount_mismatch');
             else if (!(await canSetPrice(db, transaction, project, scope, row, origin?.actor))) issues.push('confirm_external');
             else {
               updatedPrice = getPriceUpdate(row, parsed);

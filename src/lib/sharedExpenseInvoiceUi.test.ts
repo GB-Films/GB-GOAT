@@ -89,6 +89,15 @@ test('digital PDF status is visible on the invoice icon and in the mobile docume
   assert.match(desktop, /lucide-check/);
   const moved = renderToStaticMarkup(createElement(ExpenseInvoiceCell, { ...props, item: { ...item, total: 90 } }));
   assert.match(moved, /Factura para revisar/);
+  assert.match(moved, /Importe de la fila[^"]*90,00/);
+  assert.match(moved, /Importe sin IVA[^"]*100,00/);
+  const persistedDifference = { ...item, total: 90, invoicePdfChecks: [{ ...check, applied: false, issues: ['amount_mismatch'] }] };
+  const mobileDifference = renderToStaticMarkup(createElement(ExpenseDocumentsPanel, { ...props, item: persistedDifference }));
+  assert.match(mobileDifference, /Se conservó el valor de la fila/);
+  assert.match(mobileDifference, /Importe de la fila[^"]*90,00/);
+  const corrected = renderToStaticMarkup(createElement(ExpenseInvoiceCell, { ...props, item: { ...persistedDifference, total: 100 } }));
+  assert.match(corrected, /Factura verificada/);
+  assert.doesNotMatch(corrected, /Factura para revisar/);
   const invalid = { ...item, invoicePdfChecks: [{ ...check, applied: false, issues: ['issuer_mismatch', 'recipient_mismatch'] }] };
   const mobile = renderToStaticMarkup(createElement(ExpenseDocumentsPanel, { ...props, item: invalid }));
   assert.match(mobile, /Datos fiscales a corregir/);
