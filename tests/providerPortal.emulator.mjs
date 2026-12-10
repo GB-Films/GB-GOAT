@@ -607,10 +607,10 @@ try {
     ],
   };
   assert.equal((await db.doc('projects/project/areaExpenses/third-party-work').get()).data().thirdPartyPayoutRequired, true);
-  await assert.rejects(own({ ...upload, workKey: 'project/areaExpenses/third-party-work', attemptId: 'bypass-third-invoice' }), /tercero/);
   await finance(request('admin', 'admin@example.test', { action: 'create', id: 'authorised-invoice', providerId: 'supplier', kind: 'invoice',
     date: '2026-10-26', issuerName: 'Familiar', issuerCuit: '20333333334', recipientCuit: '30000000002', number: 'C 00001-00000001', net: 100, total: 100,
     thirdPartyAuthorizationId: third.id, file: { path: 'test-original', fileName: 'original.pdf' }, allocations: [{ projectId: 'project', collectionName: 'areaExpenses', itemId: 'third-party-work', amount: 100 }] }));
+  await assert.rejects(own({ ...upload, workKey: 'project/areaExpenses/third-party-work', attemptId: 'existing-third-invoice' }), e => e.code === 'already-exists');
   for (const fields of [{ account: 'new.alias' }, { payeeCuit: '20111111112' }, { thirdPartyAuthorizationId: '' }]) {
     await assert.rejects(finance(request('admin', 'admin@example.test', { ...actualPayment, id: 'blocked-payment', ...fields })));
     assert.equal((await db.doc('providerFinancialRecords/blocked-payment').get()).exists, false);

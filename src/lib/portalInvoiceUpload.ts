@@ -2,7 +2,6 @@ export type InvoiceWork = { key: string; projectName: string; description: strin
 export function invoiceWorkUnavailable(work?: InvoiceWork) {
   if (!work) return 'Elegí el trabajo al que corresponde la factura.';
   if (work.hasInvoice || work.invoiceCount > 0) return 'Este trabajo ya tiene una factura. Podés verla abajo. Si la cargaste vos, eliminala para reemplazarla; las demás las corrige producción.';
-  if (work.thirdPartyPayoutRequired) return 'La factura del tercero se carga por administración. Contactá a producción.';
   return '';
 }
 export function invoiceFileType(file: Pick<File, 'name' | 'type' | 'size'>) {

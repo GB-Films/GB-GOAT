@@ -51,7 +51,7 @@ export function ProviderInvoiceUpload({ providerId, works, onUploaded }: { provi
     <label className="block text-sm font-medium">Proyecto y trabajo
       <select className="mt-1 w-full rounded-lg border p-2" value={workKey} disabled={busy} onChange={e => { setWorkKey(e.target.value); setProblem(null); setNotice(''); attempt.current = crypto.randomUUID(); }}>
         <option value="">Elegí un trabajo</option>
-        {works.map(w => <option key={w.key} value={w.key}>{w.projectName} · {w.description}{w.hasInvoice || w.invoiceCount > 0 ? ' · Factura cargada' : w.thirdPartyPayoutRequired ? ' · Factura de tercero' : ''}</option>)}
+        {works.map(w => <option key={w.key} value={w.key}>{w.projectName} · {w.description}{w.hasInvoice || w.invoiceCount > 0 ? ' · Factura cargada' : w.thirdPartyPayoutRequired ? ' · Cobro por tercero' : ''}</option>)}
       </select>
     </label>
     {work && unavailable && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{unavailable}</p>}
