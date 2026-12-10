@@ -4,6 +4,7 @@ import { FileText, Link, Paperclip, Trash2 } from 'lucide-react';
 import { getExpenseInvoices, getInvoiceDocumentKey, type ExpenseInvoiceDocument } from '../../lib/invoices';
 import { ProjectDialog } from './ProjectDialog';
 import { InvoicePreviewButton } from './InvoicePreviewButton';
+import { InvoicePdfBadge, InvoicePdfDetails, invoicePdfStatus } from './InvoicePdfStatus';
 import { INVOICE_INPUT_ACCEPT, RECEIPT_INPUT_ACCEPT } from './ExpenseFileCells';
 import { ProviderProfileButton } from '../../components/ProviderProfileButton';
 import { SharedExpenseInvoices } from '../../components/SharedExpenseInvoices';
@@ -32,23 +33,31 @@ export function ExpenseDocumentsPanel(props: MobileExpenseDocumentsProps) {
   const receipts = Array.isArray(item.otherReceipts) ? item.otherReceipts.filter((receipt: any) => receipt?.url) : [];
   const payments = Array.isArray(item.paymentHistory) ? item.paymentHistory.filter((payment: any) => payment?.receipt?.url) : [];
   const documentLabel = 'min-w-0 flex-1 break-words text-xs font-bold text-blue-700 underline underline-offset-2';
-  const renderDocument = (document: any, key: string, fallback: string, onRemove?: () => void, busy?: boolean, preview = false) => (
-    <div key={key} className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-3">
-      <FileText className="h-5 w-5 shrink-0 text-slate-400" />
-      {preview ? <InvoicePreviewButton source={{ invoice: document, scope: props.scope }} label={`Ver ${document.originalFileName || document.fileName || fallback}`}
-        className={`${documentLabel} min-h-11 text-left`}>
-        {document.originalFileName || document.fileName || fallback}
-      </InvoicePreviewButton> : <a href={projectAttachmentHref(document.url || '#')} onClick={event => handlePortalInvoiceLink(event, document)}
-        target="_blank" rel="noreferrer" className={documentLabel}>
-        {document.originalFileName || document.fileName || fallback}
-      </a>}
-      {onRemove && <button type="button" disabled={busy} onClick={onRemove}
-        aria-label={`Eliminar ${document.originalFileName || document.fileName || fallback}`}
-        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600 disabled:opacity-40">
-        <Trash2 className="h-4 w-4" />
-      </button>}
-    </div>
-  );
+  const renderDocument = (document: any, key: string, fallback: string, onRemove?: () => void, busy?: boolean, preview = false) => {
+    const status = preview ? invoicePdfStatus(item, document) : null;
+    return (
+      <div key={key} className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-3">
+        <div className="relative shrink-0">
+          <FileText className="h-5 w-5 text-slate-400" />
+          <InvoicePdfBadge status={status} />
+        </div>
+        {preview ? <InvoicePreviewButton source={{ invoice: document, scope: props.scope }} label={`Ver ${document.originalFileName || document.fileName || fallback}`}
+          title={status?.tooltip} review={<InvoicePdfDetails status={status} />}
+          className={`${documentLabel} min-h-11 text-left`}>
+          {document.originalFileName || document.fileName || fallback}
+          {status && <span className="block font-medium leading-tight no-underline">{status.title}</span>}
+        </InvoicePreviewButton> : <a href={projectAttachmentHref(document.url || '#')} onClick={event => handlePortalInvoiceLink(event, document)}
+          target="_blank" rel="noreferrer" className={documentLabel}>
+          {document.originalFileName || document.fileName || fallback}
+        </a>}
+        {onRemove && <button type="button" disabled={busy} onClick={onRemove}
+          aria-label={`Eliminar ${document.originalFileName || document.fileName || fallback}`}
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600 disabled:opacity-40">
+          <Trash2 className="h-4 w-4" />
+        </button>}
+      </div>
+    );
+  };
   const upload = (kind: 'invoice' | 'receipt') => {
     const busy = kind === 'invoice' ? uploadingInvoice : uploadingReceipt;
     return <label className={`flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs font-bold ${busy ? 'opacity-50' : 'cursor-pointer'}`}>

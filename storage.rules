@@ -214,7 +214,12 @@ service firebase.storage {
         && (
           // Metadata selects a route but never grants access by itself. Each
           // route independently verifies both the user and the expense.
-          (request.resource.metadata.keys().hasAny(['uploadAccessScope']) && (
+          (request.resource.metadata.keys().hasAny(['uploadAccessScope'])
+            && (!request.resource.metadata.keys().hasAny(['invoiceReaderUpload'])
+              || (request.resource.metadata.invoiceReaderUpload == 'v1'
+                && request.resource.metadata.uploaderUid == request.auth.uid
+                && request.resource.metadata.uploadedBy == request.auth.token.email))
+            && (
             (
               request.resource.metadata.uploadAccessScope == 'global_admin'
               && isAppAdmin()

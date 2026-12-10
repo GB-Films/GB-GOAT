@@ -74,6 +74,35 @@ exports.importCrmProject = onRequest({
   cpu: 1,
 }, createImportHandler({ db, timestamp: () => admin.firestore.FieldValue.serverTimestamp() }));
 
+const checkExpenseInvoice = require('./expenseInvoiceCheck').createExpenseInvoiceCheck({
+  db,
+  timestamp: () => admin.firestore.FieldValue.serverTimestamp(),
+  inspectFile: async path => {
+    try {
+      return (await admin.storage().bucket().file(path).getMetadata())[0];
+    } catch (error) {
+      if (Number(error.code) === 404) return null;
+      throw error;
+    }
+  },
+  downloadFile: async (path, generation) => {
+    try {
+      return (await admin.storage().bucket().file(path, { generation }).download())[0];
+    } catch (error) {
+      if (Number(error.code) === 404) return null;
+      throw error;
+    }
+  },
+});
+function reviewExpenseInvoices(collectionName) {
+  return onDocumentWritten({
+    document: 'projects/{projectId}/' + collectionName + '/{itemId}', database: '(default)',
+    timeoutSeconds: 120, memory: '512MiB', concurrency: 2, maxInstances: 2, retry: true,
+  }, event => checkExpenseInvoice({ data: event.data, params: { ...event.params, collectionName } }));
+}
+exports.reviewAreaExpenseInvoice = reviewExpenseInvoices('areaExpenses');
+exports.reviewBudgetItemInvoice = reviewExpenseInvoices('budgetItems');
+
 const baniProjectId = defineString('BANI_PROJECT_ID', { default: 'gran-berta-films' });
 const baniDatabaseId = defineString('BANI_DATABASE_ID', { default: 'ai-studio-1ef504c9-77ed-4378-b361-4b3659b5d837' });
 const baniOwnerUid = defineString('BANI_OWNER_UID');
