@@ -103,6 +103,8 @@ Las aplicaciones de pago aparecen en su historial y sus saldos habituales.
 
 ### Declaraciones de facturación y cobro por terceros
 
+Desde **Pagos** de la fila, Administración puede registrar la transferencia al beneficiario autorizado. Si existe una factura financiera aplicable se usa ese vínculo. Si la fila tiene un único PDF directo verificable, GOAT coteja el emisor, el destinatario fiscal, la autorización y el saldo al guardar. El PDF conserva su ubicación y el pago guarda la referencia fiscal y el comprobante descargable en el historial de la fila.
+
 La ficha muestra directamente **Quién factura y cobra por este proveedor**, con
 estado, trabajos/proyectos incluidos, firmante, fecha y declaración firmada. Ya no
 hace falta abrir la ventana de asignación de documentos para encontrarla.

@@ -2627,6 +2627,9 @@ export default function ProjectDetail() {
       await runTransaction(db, async (transaction) => {
         const expenseSnapshot = await transaction.get(expenseRef);
         if (!expenseSnapshot.exists()) throw new Error('La fila de gasto ya no existe.');
+        const history = expenseSnapshot.data().paymentHistory;
+        if (invoiceToRemove.path && Array.isArray(history) && history.some(payment => payment?.directInvoicePath === invoiceToRemove.path))
+          throw new Error('Esta factura respalda un pago registrado.');
         const invoiceKey = getInvoiceDocumentKey(invoiceToRemove);
         remainingInvoices = getExpenseInvoices(expenseSnapshot.data())
           .filter((invoice) => getInvoiceDocumentKey(invoice) !== invoiceKey);

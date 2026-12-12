@@ -1,3 +1,4 @@
+import type { PaymentExpenseTarget } from '../lib/providerPaymentSelection';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAuth } from '../context/AuthContext';
@@ -5,7 +6,7 @@ import { loadProviderDetail } from '../lib/providerDetail';
 import { ProviderDetailModal } from './ProviderDetailModal';
 import { hasGlobalRole, PROVIDER_ACCESS_ROLES } from '../lib/roles';
 
-export default function ProviderProfileDialog({ provider, onClose, initialProjectId, nested = false }: { provider: any; onClose: () => void; initialProjectId?: string; nested?: boolean }) {
+export default function ProviderProfileDialog({ provider, onClose, initialProjectId, nested = false, paymentTarget }: { provider: any; onClose: () => void; initialProjectId?: string; nested?: boolean; paymentTarget?: PaymentExpenseTarget }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (!nested) return;
@@ -29,7 +30,7 @@ export default function ProviderProfileDialog({ provider, onClose, initialProjec
     return () => { active = false; };
   }, [provider.id, profile?.uid, allowed, revision]);
   const content = !allowed ? <div className="fixed inset-0 z-[500] grid place-items-center bg-white/90"><div className="rounded border bg-white p-6"><p className="text-sm">La ficha completa requiere acceso a Proveedores.</p><button type="button" className="mt-3 text-sm font-bold" onClick={onClose}>Cerrar</button></div></div> : <>
-    <ProviderDetailModal detail={detail} loading={(loading || !!error) && !detail.totals} onClose={onClose} initialProjectId={initialProjectId} onChanged={() => setRevision(value => value + 1)} />
+    <ProviderDetailModal detail={detail} loading={(loading || !!error) && !detail.totals} onClose={onClose} initialProjectId={initialProjectId} paymentTarget={paymentTarget} onChanged={() => setRevision(value => value + 1)} />
     {error && <div role="alert" className="fixed bottom-8 left-1/2 z-[510] -translate-x-1/2 rounded bg-rose-50 p-4 text-rose-800">{error}</div>}
   </>;
   return createPortal(nested ? <dialog ref={dialog} aria-label="Ficha y comprobantes del proveedor"

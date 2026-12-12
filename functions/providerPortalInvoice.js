@@ -66,6 +66,8 @@ function createPortalInvoiceRemoval({ db, timestamp }) {
       const files = M.expenseInvoices(expense), file = files.find(f => f.portalUploadId === uploadId);
       if (!ownedPortalInvoice(file, upload, providerId, workKey, actor)) throw new HttpsError('permission-denied', 'Sólo podés eliminar las facturas que cargaste vos desde Mi proveedor.');
       if ((upload.revision || 1) !== revision) M.fail('La factura cambió. Actualizá la lista antes de eliminarla.');
+      if (M.list(expense.paymentHistory).some(payment => payment?.directInvoicePath === file.path))
+        M.fail('Esta factura respalda un pago registrado.');
       const same = f => f && (f.path === file.path || f.portalUploadId === uploadId);
       if (M.list(expense.invoices).some(f => same(f) && !ownedPortalInvoice(f, upload, providerId, workKey, actor)))
         throw new HttpsError('permission-denied', 'La factura también está registrada por producción. Pedí que revisen la carga.');

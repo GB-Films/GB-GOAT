@@ -1,3 +1,4 @@
+import type { PaymentExpenseTarget } from '../lib/providerPaymentSelection';
 import { useAuth } from '../context/AuthContext';
 import { canAccessGeneralCash } from '../lib/generalCashAccess';
 import { portalAdminRequest } from '../lib/providerPortal';
@@ -22,14 +23,14 @@ const financeActions: { kind: Kind; label: string }[] = [
   { kind: 'other', label: 'Comprobante' },
 ];
 
-export function ProviderFinancePanel({ provider, lines, cashProjects = [], onChanged }: { provider: any; lines: any[]; cashProjects?: { id: string; name: string }[]; onChanged?: () => void }) {
+export function ProviderFinancePanel({ provider, lines, cashProjects = [], onChanged, paymentTarget }: { provider: any; lines: any[]; cashProjects?: { id: string; name: string }[]; onChanged?: () => void; paymentTarget?: PaymentExpenseTarget }) {
   const { user } = useAuth();
   const canUseGeneralCash = canAccessGeneralCash(user?.email);
   const [authorizations,setAuthorizations]=useState<any[]>([]);
   useEffect(()=>{portalAdminRequest({action:'authorizations',providerId:provider.id}).then(r=>setAuthorizations(r.authorizations)).catch(()=>setAuthorizations([]));},[provider.id]);
   const [records, setRecords] = useState<any[]>([]);
   const [delivery, setDelivery] = useState<Delivery | null>(null);
-  const [kind, setKind] = useState<Kind | null>(null);
+  const [kind, setKind] = useState<Kind | null>(paymentTarget ? 'payment' : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const paymentReceipt = useRef<File | null>(null);
@@ -40,7 +41,9 @@ export function ProviderFinancePanel({ provider, lines, cashProjects = [], onCha
     setRecords(snapshot.docs.map(row => ({ id: row.id, ...row.data() })).sort((a: any, b: any) => b.date.localeCompare(a.date)));
   }, () => setError('No se pudo consultar la documentación compartida.')), [provider.id]);
   const expenses = useMemo(() => lines.filter(line => line.expenseId && line.collectionName), [lines]);
+  const [target, setTarget] = useState(paymentTarget);
   const start = (value: Kind) => {
+    setTarget(undefined);
     setKind(value); setError(''); setUncertain(false);
     attempt.current = { id: crypto.randomUUID() };
     paymentReceipt.current = null;
@@ -110,7 +113,7 @@ export function ProviderFinancePanel({ provider, lines, cashProjects = [], onCha
       <div className="flex flex-wrap gap-2">{financeActions.map(({ kind: value, label }) => <button key={value} type="button" disabled={busy || uncertain || kind === 'cash' || kind === 'settled-receipt'} onClick={() => start(value)} className={`flex items-center gap-1 rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-40 ${value === 'invoice' ? 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700' : 'border-slate-200 text-slate-700 hover:bg-slate-50'}`}><Plus size={14}/>{label}</button>)}</div>
     </div>
     {error && <p role="alert" className="rounded bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
-    {kind === 'payment' && <div key={formVersion}><ProviderPaymentForm authorizations={provider.type==='persona'?authorizations.filter(a=>a.valid&&a.effectiveRoles.includes('payment')&&a.effectiveRoles.includes('invoice')):[]} provider={provider} lines={expenses} invoices={records} busy={busy} uncertain={uncertain} onClose={() => setKind(null)} onCash={() => start('cash')} onSave={savePayment}/></div>}
+    {kind === 'payment' && <div key={formVersion}><ProviderPaymentForm authorizations={provider.type==='persona'?authorizations.filter(a=>a.valid&&a.effectiveRoles.includes('payment')&&a.effectiveRoles.includes('invoice')):[]} provider={provider} lines={expenses} target={target} invoices={records} busy={busy} uncertain={uncertain} onClose={() => setKind(null)} onCash={() => start('cash')} onSave={savePayment}/></div>}
     {kind === 'cash' && <GroupedCashForm providerId={provider.id} projects={cashProjects} lines={lines} canUseGeneral={canUseGeneralCash}
       today={localToday()} onClose={() => setKind(null)} onRecorded={saved => { setDelivery(saved); setKind(null); onChanged?.(); }} />}
     {kind === 'settled-receipt' && <SettledCashReceiptForm providerId={provider.id} lines={lines} onClose={() => setKind(null)}

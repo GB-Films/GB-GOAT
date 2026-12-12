@@ -7,14 +7,14 @@ import { ProjectDialog } from '../pages/project-detail/ProjectDialog';
 import type { ProjectDocumentScope } from '../lib/providerFinance';
 const formatDate = (value: any) => typeof value === 'string' ? value.split('-').reverse().join('/') : value?.seconds ? new Date(value.seconds * 1000).toLocaleDateString('es-AR') : '-';
 
-export function ProviderDetailView({ detail, loading, onClose, financePanel, companyPanel, authorizationPanel, administrationPanel, administrative = false, administrativeContact, canSeeBankDetails = true, initialProjectId, onOpenSharedDocument }: {
+export function ProviderDetailView({ detail, loading, onClose, financePanel, companyPanel, authorizationPanel, administrationPanel, administrative = false, administrativeContact, canSeeBankDetails = true, initialProjectId, onOpenSharedDocument, openFinanceInitially = false }: {
   detail: any; loading: boolean; onClose: () => void; financePanel?: ReactNode; companyPanel?: ReactNode; canSeeBankDetails?: boolean;
-  initialProjectId?: string; onOpenSharedDocument?: (id: string, scope?: ProjectDocumentScope) => Promise<unknown>;
+  openFinanceInitially?: boolean; initialProjectId?: string; onOpenSharedDocument?: (id: string, scope?: ProjectDocumentScope) => Promise<unknown>;
   administrationPanel?: ReactNode; authorizationPanel?: ReactNode; administrative?: boolean; administrativeContact?: string;
 }) {
   const [copiedProviderField, setCopiedProviderField] = useState('');
   const [showFullData, setShowFullData] = useState(false);
-  const [showFinance, setShowFinance] = useState(false);
+  const [showFinance, setShowFinance] = useState(openFinanceInitially);
   const provider = detail.provider;
   const inferred = inferLegacyIdentifiers(provider);
   const dni = formatIdentifier(provider.dni || inferred.dniNormalized) || '-';
