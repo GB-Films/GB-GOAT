@@ -60,16 +60,22 @@ async function financialReference(db, path) {
   return matches.some(result => !result.empty);
 }
 
-async function processChange({ db, bucket, timestamp, scope, before, after, eventTime }) {
+async function processChange({ db, bucket, timestamp, scope, before, after, eventTime, cleanupEnabled = false }) {
   const { projectId, collectionName } = scope;
   if (!tracked.has(collectionName)) return;
   const project = db.doc('projects/' + projectId);
   const signal = db.doc('projectViewSignals/' + projectId);
   if (!(await project.get()).exists) return signal.delete();
   await signal.set({ changedAt: timestamp() });
+  // Signal delivery must work independently of Storage access. Explicitly
+  // opt in only after a successful restore drill in an isolated bucket.
+  if (cleanupEnabled !== true) return;
   const paths = removedFiles(scope, before, after);
   if (!paths.length) return;
-  const [settings] = await bucket.getMetadata();
+  const [settings] = await bucket.getMetadata().catch(error => {
+    if (Number(error.code) === 403) return [{}];
+    throw error;
+  });
   if (!(Number(settings.softDeletePolicy?.retentionDurationSeconds) >= 604800)) {
     console.warn('expense_file_retained_soft_delete_unavailable');
     return;
@@ -87,8 +93,9 @@ async function processChange({ db, bucket, timestamp, scope, before, after, even
       console.warn('expense_file_retained', digest(path));
       continue;
     }
+    if (await financialReference(db, path)) continue;
     records ??= await currentReferences(db, project);
-    if (records.some(row => references(row, path)) || await financialReference(db, path)) continue;
+    if (records.some(row => references(row, path))) continue;
     const latest = (await project.collection(collectionName).doc(scope.itemId).get()).data();
     if (latest && (protectedRow(latest) || references(latest, path))) continue;
     try {

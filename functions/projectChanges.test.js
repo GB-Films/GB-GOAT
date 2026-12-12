@@ -49,7 +49,10 @@ function setup(options = {}) {
     }),
   };
   const bucket = {
-    getMetadata: async () => [{ softDeletePolicy: { retentionDurationSeconds: options.retention ?? '604800' } }],
+    getMetadata: async () => {
+      if (options.bucketError) throw Object.assign(Error('bucket metadata'), { code: options.bucketError });
+      return [{ softDeletePolicy: { retentionDurationSeconds: options.retention ?? '604800' } }];
+    },
     file: path => ({
       getMetadata: async () => {
         if (options.error) throw Object.assign(Error('storage'), { code: options.error });
@@ -61,7 +64,7 @@ function setup(options = {}) {
       },
     }),
   };
-  return { deleted, signals, run: () => processChange({ db, bucket, timestamp: () => 42, scope, before, eventTime }) };
+  return { deleted, signals, run: () => processChange({ db, bucket, timestamp: () => 42, scope, before, eventTime, cleanupEnabled: !options.disabled }) };
 }
 
 test('only an unreferenced exact generation is removed with recovery and a content-free signal', async () => {
@@ -76,7 +79,7 @@ test('concurrent changes, fiscal links, history, missing protection and ownershi
     { areaExpenses: before }, { budgetItems: before }, { activityLog: { previousDocument: before } },
     { cashMovements: before }, { projectDocuments: { url: encodeURIComponent(invoice.path) } },
     { providerFinancialRecords: true }, { expenseInvoicePdfApplications: true }, { latest: before },
-    { latest: { paid: true } }, { retention: 0 }, { missing: true }, { race: true }, { error: 404 },
+    { latest: { paid: true } }, { retention: 0 }, { retention: 604799 }, { bucketError: 403 }, { missing: true }, { race: true }, { error: 404 },
     { info: { metadata: { ...metadata, expenseId: 'other' } } }, { info: { metadata: { ...metadata, paymentId: 'p' } } },
     { info: { metadata: {} } }, { info: { generation: '135' } }, { info: { temporaryHold: true } },
     { info: { timeCreated: '2026-12-13T12:00:00Z' } },
@@ -86,4 +89,11 @@ test('concurrent changes, fiscal links, history, missing protection and ownershi
     assert.deepEqual(deleted, []);
   }
   await assert.rejects(setup({ error: 403 }).run(), /storage/);
+});
+
+test('disabled cleanup never requests bucket access and still signals collaborators', async () => {
+  const { run, deleted, signals } = setup({ disabled: true, bucketError: 500 });
+  await run();
+  assert.deepEqual(signals, [{ changedAt: 42 }]);
+  assert.deepEqual(deleted, []);
 });

@@ -1,3 +1,4 @@
+const { runCashTransaction } = require('./cashTransaction');
 const { HttpsError } = require('firebase-functions/v2/https');
 const { canAccessGeneralCash } = require('./generalCashAccess');
 const { hasTeamWorkAccess } = require('./teamWorkAccess');
@@ -15,7 +16,7 @@ async function deleteCashDelivery({ db, timestamp, availablePersonalCents }, req
   const root = db.collection('projects').doc(input.projectId);
   const movement = root.collection('cashMovements').doc(input.movementId);
   const audit = root.collection('activityLog').doc(`cash-delivery-deleted-${input.movementId}`);
-  return db.runTransaction(async tx => {
+  return runCashTransaction(db, async tx => {
     const [project, actor, access, saved, previousAudit] = await tx.getAll(
       root, db.collection('users').doc(request.auth.uid), root.collection('collaborators').doc(actorEmail), movement, audit,
     );

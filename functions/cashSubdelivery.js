@@ -1,3 +1,4 @@
+const { runCashTransaction } = require('./cashTransaction');
 const { HttpsError } = require('firebase-functions/v2/https');
 const { projectFinanceAccess } = require('./projectFinanceAccess');
 const { canReadTab } = require('./projectReadScope');
@@ -75,7 +76,7 @@ function createCashSubdeliveryHandler({ db, timestamp }) {
     const root = db.collection('projects').doc(projectId);
     const movement = root.collection('cashMovements').doc(`${isReturn ? 'cash-return' : 'subdelivery'}-${requestId}`);
     const type = isReturn ? 'devolucion' : 'transferencia';
-    return db.runTransaction(async transaction => {
+    return runCashTransaction(db, async transaction => {
       const [access, existing] = await Promise.all([
         actorCashAccess(db, transaction, request, projectId, true), transaction.get(movement),
       ]);
@@ -114,7 +115,7 @@ async function confirmCashReturn({ db, timestamp }, request) {
   if (!canAccessGeneralCash(actorEmail)) fail('permission-denied', 'Sólo los responsables de Caja General pueden recibir esta devolución.');
   const root = db.collection('projects').doc(input.projectId);
   const movement = root.collection('cashMovements').doc(input.movementId);
-  return db.runTransaction(async transaction => {
+  return runCashTransaction(db, async transaction => {
     const [access, saved] = await Promise.all([
       actorCashAccess(db, transaction, request, input.projectId, true), transaction.get(movement),
     ]);
@@ -144,7 +145,7 @@ async function confirmCashSubdelivery({ db, timestamp }, request) {
   const actorEmail = email(request.auth.token.email);
   const root = db.collection('projects').doc(input.projectId);
   const movement = root.collection('cashMovements').doc(input.movementId);
-  return db.runTransaction(async transaction => {
+  return runCashTransaction(db, async transaction => {
     const [access, saved] = await Promise.all([
       actorCashAccess(db, transaction, request, input.projectId, false), transaction.get(movement),
     ]);

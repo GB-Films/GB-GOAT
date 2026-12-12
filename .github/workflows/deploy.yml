@@ -15,7 +15,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  validate:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/provider-portal.yml
+
   build:
+    needs: validate
     runs-on: ubuntu-latest
 
     steps:
@@ -28,37 +34,7 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Install dependencies
-        run: |
-          npm ci
-          npm ci --prefix functions
-
-      - name: Validate types and Firebase rules
-        run: npm run lint
-
-      - name: Run domain tests
-        run: npm test
-
-      - name: Set up Java for Firestore permission tests
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Cache Firebase emulators
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/firebase/emulators
-          key: ${{ runner.os }}-firebase-emulators-cli-15.22.1
-
-      - name: Verify assigned area editing on imported projects
-        run: npx --yes firebase-tools@15.22.1 emulators:exec --only firestore --project demo-goat-area-access "node tests/areaExpenseAccessRules.emulator.mjs"
-
-      - name: Validate project integration functions
-        run: npm test --prefix functions
-
-      - name: Verify shared supplier invoices, payments and private documents
-        run: npx --yes firebase-tools@15.22.1 emulators:exec --only firestore,storage --project demo-goat-provider-finance "node tests/providerFinance.emulator.mjs"
+      - run: npm ci
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

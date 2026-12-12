@@ -1,11 +1,15 @@
 name: Validate provider portal and Sign integration
 on:
+  workflow_call:
+  push:
+    branches: [codex/goat-ux]
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   test:
+    timeout-minutes: 35
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -19,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: GB-Films/GB-Sign
-          ref: 8efb093c11a4060043fc199ff062b5d24e37801b
+          ref: 93619674c15d16822b17b01d5ae749e3615d360c
           path: sign
       - uses: actions/setup-node@v4
         with:
@@ -30,13 +34,19 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/firebase/emulators
+          key: ${{ runner.os }}-firebase-emulators-cli-15.22.1
       - run: npm ci
       - run: npm ci --prefix functions
       - run: npm ci --prefix ../sign/functions
       - run: npm install --global firebase-tools@15.22.1
       - run: npm run lint
       - run: npm test
-      - run: npm test --prefix functions
+      - name: Run all integration functions with Firestore, including competing cash operations
+        run: npm run test:backend-emulated
       - run: npm test --prefix ../sign/functions
-      - run: npm run test:portal-rules
+      - name: Verify imported projects, access boundaries, payments, receipts and GB Sign
+        run: npm run test:portal-rules
       - run: npm run build
