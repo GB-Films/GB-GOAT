@@ -68,7 +68,8 @@ test('lee una factura con referencia a presupuesto, importes en ARS y neto con d
     .replace('IVA 21%: $', 'IVA 21%: ARS').replace('Importe Total: $', 'Importe Total: ARS')).join('\n')
     + '\nServicio conforme a presupuesto aprobado';
   assert.deepEqual(readInvoicePages([text]), expected);
-  for (const heading of ['PRESUPUESTO', 'FACTURA PROFORMA', 'NOTA DE CREDITO A']) {
+  for (const heading of ['PRESUPUESTO', 'FACTURA PROFORMA', 'NOTA DE CREDITO A',
+    'PRESUPUESTO 1234', 'NOTA DE CRÉDITO A 00001-00000001', 'PRESUPUESTO N° 123', 'PRESUPUESTO Nº 123']) {
     assert.equal(readInvoicePages([heading + '\n' + text]).issue, 'unrecognized');
   }
   assert.equal(readInvoicePages([text.replace('42.000,00', '41.500,00')]).issue, 'ambiguous_amount');

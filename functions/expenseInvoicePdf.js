@@ -30,7 +30,7 @@ function unique(values) {
 function parsePage(page) {
   const text = normalize(page);
   const otherDocument = page.split(/\r?\n/).map(normalize).some(line =>
-    /^(?:NOTA DE (?:CREDITO|DEBITO)|PRESUPUESTO|(?:FACTURA )?PROFORMA)(?:\s+[ABCM]|\s+(?:COD|NRO|N[°º])\b.*)?$/.test(line)
+    /^(?:NOTA DE (?:CREDITO|DEBITO)|PRESUPUESTO|(?:FACTURA )?PROFORMA)(?:\s+[ABCM])?(?:\s*(?:(?:N[°º]|NRO\.?|NUMERO)\s*:?\s*)?\d+(?:\s*-\s*\d+)?|\s+(?:COD|NRO)\b.*)?$/.test(line)
     || /^FACTURA\s+PROFORMA\b/.test(line));
   if (!/\bFACTURA\b/.test(text) || otherDocument) return null;
   const code = text.match(/\bCOD(?:IGO)?\.?\s*:?\s*0*(1|6|11|51|201|206|211)\b/)?.[1];
