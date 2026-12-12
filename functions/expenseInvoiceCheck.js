@@ -4,6 +4,7 @@ const { canEditAreaExpense } = require('./projectReadScope');
 const { thirdPartyIsCurrent } = require('./providerThirdPartyDeclaration');
 const { GRAN_BERTA_CUIT, MAX_PDF_BYTES, digits, validCuit, hashFiscalInvoice, readExpenseInvoicePdf } = require('./expenseInvoicePdf');
 
+const INVOICE_REVIEW_VERSION = 2;
 const list = value => Array.isArray(value) ? value : [];
 const cents = value => Math.round(Number(value) * 100);
 const fileId = value => /^[\w-]{1,160}$/.test(value || '');
@@ -66,7 +67,7 @@ function getPriceUpdate(row, parsed) {
 }
 
 function createExpenseInvoiceCheck({ db, inspectFile, downloadFile, timestamp, readPdf = readExpenseInvoicePdf, clock = () => new Date() }) {
-  return async ({ params, data }) => {
+  return async ({ params, data, reviewOnly = false }) => {
     const { projectId, itemId, collectionName } = params;
     if (!['budgetItems', 'areaExpenses'].includes(collectionName) || !data?.after.exists) return;
     const workKey = [projectId, collectionName, itemId].join('/');
@@ -74,13 +75,20 @@ function createExpenseInvoiceCheck({ db, inspectFile, downloadFile, timestamp, r
     const after = data.after.data(), before = data.before.data();
     const providerChanged = (before?.providerId || '') !== (after.providerId || '');
     const previous = new Map(documentFiles(before).map(file => [fileKey(file), file.path]));
-    const candidates = documentFiles(after).filter(file => previous.get(fileKey(file)) !== file.path || providerChanged);
+    const checks = list(after.invoicePdfChecks);
+    const candidates = documentFiles(after).filter(file => reviewOnly || previous.get(fileKey(file)) !== file.path || providerChanged
+      || !checks.some(check => check.id === fileKey(file) && check.version === INVOICE_REVIEW_VERSION
+        && check.providerId === (after.providerId || '')));
+    if (!reviewOnly && before && !providerChanged && amountVersion(before) === amountVersion(after)
+      && JSON.stringify(before.invoicePdfChecks || []) !== JSON.stringify(checks)
+      && candidates.every(file => previous.get(fileKey(file)) === file.path)) return;
     if (!candidates.length || isInternalBudgetEstimate(after)) return;
     const expenseRef = db.doc('projects/' + workKey);
     const projectRef = db.doc('projects/' + projectId);
 
     for (const file of candidates) {
       const id = fileKey(file);
+      const historical = reviewOnly || previous.get(id) === file.path;
       const existing = (await expenseRef.get()).data();
       if (!documentFiles(existing).some(current => fileKey(current) === id && current.path === file.path)
         || existing.providerId !== after.providerId) continue;
@@ -143,17 +151,17 @@ function createExpenseInvoiceCheck({ db, inspectFile, downloadFile, timestamp, r
           else if (cents(row.total) !== parsed.netCents) {
             if (protectedRow(row)) issues.push('payment_exists');
             else if ((providerChanged && previous.has(id)) || amountVersion(row) !== amountVersion(after)) issues.push('expense_changed');
-            else if (row.total !== 0) issues.push('amount_mismatch');
+            else if (row.total !== 0 || historical) issues.push('amount_mismatch');
             else if (!(await canSetPrice(db, transaction, project, scope, row, origin?.actor))) issues.push('confirm_external');
             else {
               updatedPrice = getPriceUpdate(row, parsed);
               if (!updatedPrice) issues.push('quantity_precision');
             }
           }
-          if (!issues.length && !auto.exists) reservation = autoRef;
+          if (!historical && !issues.length && !auto.exists) reservation = autoRef;
         }
 
-        const check = { id, attempt, providerId: row.providerId || '', issues, issuer, applied: Boolean(updatedPrice),
+        const check = { id, attempt, version: INVOICE_REVIEW_VERSION, providerId: row.providerId || '', issues, issuer, applied: Boolean(updatedPrice),
           ...(parsed.number ? { number: parsed.number } : {}),
           ...(parsed.netCents !== undefined ? { netCents: parsed.netCents, vatCents: parsed.vatCents, totalCents: parsed.totalCents } : {}) };
         const currentIds = new Set(documentFiles(row).map(fileKey));

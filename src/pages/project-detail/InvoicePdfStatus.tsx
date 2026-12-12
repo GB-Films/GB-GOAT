@@ -42,7 +42,7 @@ export function invoicePdfStatus(item: InvoiceRow, invoice: ExpenseInvoiceDocume
   const rowCents = typeof item.total === 'number' && Number.isFinite(item.total) ? moneyCents(item.total) : undefined;
   const differs = check.netCents !== undefined && rowCents !== undefined && rowCents !== check.netCents;
   const issues = check.issues.filter(issue => issue !== 'amount_mismatch' || differs || rowCents === undefined);
-  if (!issues.length && differs) issues.push('amount_mismatch');
+  if (differs && !issues.includes('amount_mismatch')) issues.push('amount_mismatch');
   const mismatch = issues.includes('issuer_mismatch') || issues.includes('recipient_mismatch');
   const tone = mismatch ? 'error' : issues.length ? 'review' : 'ok';
   const title = mismatch ? 'Datos fiscales a corregir' : issues.length ? 'Factura para revisar' : 'Factura verificada';

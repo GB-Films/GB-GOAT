@@ -173,6 +173,37 @@ try {
   assert.equal(budgetExpense.total, 100);
   assert.equal(budgetExpense.invoicePdfChecks[0].applied, true);
 
+  const historical = await seed('existing-before-reader', payload(19, {
+    totalCents: 50400009, vatCents: 8747109, netCents: 41652900,
+  }), { total: 504000, unitPrice: 504000, quantity: 1 });
+  const oldSnapshot = await historical.ref.get();
+  const params = { projectId: 'project-fixture', collectionName: 'areaExpenses', itemId: historical.ref.id };
+  const { createProviderFinanceHandler } = require('../functions/providerFinance');
+  const finance = createProviderFinanceHandler({ db, reviewExpenseInvoices: check,
+    timestamp: () => admin.firestore.FieldValue.serverTimestamp() });
+  const data = { ...params, action: 'reviewExistingExpenseInvoices' };
+  const auth = (uid, email, email_verified = true) => ({ uid, token: { email, email_verified } });
+  await assert.rejects(finance({ auth: auth('editor', editorEmail), data }), { code: 'permission-denied' });
+  await assert.rejects(finance({ auth: auth('reader-admin', 'info@granbertafilms.com', false), data }), { code: 'permission-denied' });
+  assert.equal((await historical.ref.get()).updateTime.isEqual(oldSnapshot.updateTime), true);
+  const runReview = () => finance({ auth: auth('reader-admin', 'info@granbertafilms.com'), data });
+  assert.deepEqual(await runReview(), { reviewed: true });
+  const reviewed = (await historical.ref.get()).data();
+  assert.equal(reviewed.total, 504000);
+  assert.equal(reviewed.invoicePdfChecks[0].netCents, 41652900);
+  assert.deepEqual(reviewed.invoicePdfChecks[0].issues, ['amount_mismatch']);
+  const oldFormat = await seed('old-unrecognized', payload(20), emptyCost);
+  await oldFormat.ref.update({ invoicePdfChecks: [{ id: oldFormat.file.id, providerId: provider.id, attempt: '0',
+    issues: ['unrecognized'], applied: false }] });
+  const stale = await oldFormat.ref.get();
+  await oldFormat.ref.update({ description: 'Edición ordinaria' });
+  await check({ params: { ...params, itemId: oldFormat.ref.id }, data: { before: stale, after: await oldFormat.ref.get() } });
+  const rechecked = (await oldFormat.ref.get()).data();
+  assert.equal(rechecked.total, 0);
+  assert.equal(rechecked.invoicePdfChecks[0].applied, false);
+  assert.deepEqual(rechecked.invoicePdfChecks[0].issues, ['amount_mismatch']);
+  assert.equal((await db.doc('expenseInvoicePdfApplications/' + hashFiscalInvoice(payload(20))).get()).exists, false);
+
   const native = await seed('native-duplicate', payload(13));
   await db.doc('providerFiscalKeys/' + hashFiscalInvoice(payload(13))).set({ recordId: 'existing-financial-record' });
   assert.deepEqual((await native.run()).invoicePdfChecks[0].issues, ['duplicate']);
