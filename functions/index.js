@@ -35,6 +35,7 @@ exports.createCashSubdelivery = require('./cashSubdeliveryEntrypoint').createCas
 exports.manageProviderFinance = onCall({ timeoutSeconds: 60, maxInstances: 2 }, createProviderFinanceHandler({
   db,
   invoiceStorage,
+  reviewExpenseInvoices: event => checkExpenseInvoice(event),
   timestamp: () => admin.firestore.FieldValue.serverTimestamp(),
   bucketName: () => admin.storage().bucket().name,
   readMetadata: async path => (await admin.storage().bucket().file(path).getMetadata())[0].metadata,

@@ -99,7 +99,7 @@ function normalizeRecord(input, intake = null) {
   return result;
 }
 
-function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, bucketName, readMetadata, inspectUpload, verifyPaymentReceipt, invoiceStorage, clock=()=>new Date() }) {
+function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, bucketName, readMetadata, inspectUpload, verifyPaymentReceipt, invoiceStorage, reviewExpenseInvoices, clock=()=>new Date() }) {
   const readProject = createProjectScopedReads({ db, readFile, bucketName, readMetadata, timestamp });
   const { readProductionProviderDirectory } = require('./productionProviderDirectory');
   const editAreaExpense = require('./scopedAreaExpenseEdits').createScopedAreaExpenseEdits({ db, inspectUpload });
@@ -135,6 +135,18 @@ function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, buc
       return editAreaExpense(actor, input);
     }
     const admin = actor.email === 'info@granbertafilms.com' || user.data()?.role === 'admin' && require('./teamWorkAccess').hasTeamWorkAccess(user.data());
+    if (input.action === 'reviewExistingExpenseInvoices') {
+      if (!admin || request.auth.token.email_verified !== true) deny();
+      const projectId = id(input.projectId), itemId = id(input.itemId);
+      const collectionName = input.collectionName;
+      if (!['areaExpenses', 'budgetItems'].includes(collectionName)) fail('Gasto inválido.');
+      await projectFinanceAccess({ db, actor, projectId });
+      const snapshot = await db.doc(`projects/${projectId}/${collectionName}/${itemId}`).get();
+      if (!snapshot.exists) fail('No se encontró el gasto.');
+      await reviewExpenseInvoices({ params: { projectId, collectionName, itemId },
+        data: { before: snapshot, after: snapshot }, reviewOnly: true });
+      return { reviewed: true };
+    }
     if (input.action === 'removeExpenseInvoiceFile') {
       if (request.auth.token.email_verified !== true) throw new HttpsError('permission-denied', 'Verificá tu correo.');
       return createRemoveExpenseInvoiceFile({ db, timestamp })(actor, input);

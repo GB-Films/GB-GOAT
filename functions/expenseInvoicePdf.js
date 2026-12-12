@@ -27,8 +27,12 @@ function unique(values) {
   return distinct.length === 1 ? distinct[0] : undefined;
 }
 
-function parsePage(text) {
-  if (!/\bFACTURA\b/.test(text) || /\b(?:NOTA DE (?:CREDITO|DEBITO)|PRESUPUESTO|PROFORMA)\b/.test(text)) return null;
+function parsePage(page) {
+  const text = normalize(page);
+  const otherDocument = page.split(/\r?\n/).map(normalize).some(line =>
+    /^(?:NOTA DE (?:CREDITO|DEBITO)|PRESUPUESTO|(?:FACTURA )?PROFORMA)(?:\s+[ABCM])?(?:\s*(?:(?:N[°º]|NRO\.?|NUMERO)\s*:?\s*)?\d+(?:\s*-\s*\d+)?|\s+(?:COD|NRO)\b.*)?$/.test(line)
+    || /^FACTURA\s+PROFORMA\b/.test(line));
+  if (!/\bFACTURA\b/.test(text) || otherDocument) return null;
   const code = text.match(/\bCOD(?:IGO)?\.?\s*:?\s*0*(1|6|11|51|201|206|211)\b/)?.[1];
   const types = { 1: 'A', 6: 'B', 11: 'C', 51: 'M', 201: 'FCE-A', 206: 'FCE-B', 211: 'FCE-C' };
   const printedType = text.match(/\bFACTURA\s+(?:TIPO\s+)?([ABCM])\b/)?.[1];
@@ -46,7 +50,7 @@ function parsePage(text) {
   const issuerCuit = explicit('EMISOR') || (labeled.length === 2 ? labeled[0] : '');
   const recipientCuit = explicit('RECEPTOR') || (labeled.length === 2 ? labeled[1] : '');
   const totalCents = unique(amountsAfter(text, '\\bIMPORTE\\s+TOTAL(?!\\s+(?:SIN|DE|IVA))'));
-  const netTaxableValues = amountsAfter(text, '\\bIMPORTE\\s+NETO\\s+GRAVADO');
+  const netTaxableValues = amountsAfter(text, '\\bIMPORTE\\s+NETO\\s+GRAVADO(?:\\s+C\\/\\s*DTO\\.?)?');
   const netTaxable = unique(netTaxableValues);
   const extraAmounts = [
     amountsAfter(text, '\\bIMPORTE\\s+(?:NETO\\s+)?NO\\s+GRAVADO'),
@@ -54,7 +58,7 @@ function parsePage(text) {
     amountsAfter(text, '\\bIMPORTE\\s+OTROS\\s+TRIBUTOS'),
   ];
   const taxTotal = amountsAfter(text, '\\b(?:IVA TOTAL|TOTAL IVA|IMPORTE IVA|IVA CONTENIDO)');
-  const taxRates = [...text.matchAll(new RegExp('\\bIVA\\s+(\\d+(?:[.,]\\d+)?)\\s*%\\s*:?\\s*\\$?\\s*' + amountPattern, 'g'))];
+  const taxRates = [...text.matchAll(new RegExp('\\bIVA\\s+(\\d+(?:[.,]\\d+)?)\\s*%\\s*:?\\s*(?:ARS\\s*)?\\$?\\s*' + amountPattern, 'g'))];
   const taxes = new Map();
   let conflict = netTaxableValues.length > 0 && netTaxable === undefined;
   for (const [, rate, value] of taxRates) {
@@ -79,9 +83,8 @@ function parsePage(text) {
 }
 
 function readInvoicePages(pages) {
-  const text = pages.map(normalize);
-  if (!text.some(page => page.replace(/\s/g, '').length > 20)) return { issue: 'no_text' };
-  const parsed = text.map(parsePage).filter(Boolean);
+  if (!pages.some(page => page.replace(/\s/g, '').length > 20)) return { issue: 'no_text' };
+  const parsed = pages.map(parsePage).filter(Boolean);
   const complete = parsed.filter(page => page.hasIdentification);
   if (!complete.length || new Set(parsed.map(page => page.number)).size !== 1) return { issue: 'unrecognized' };
   const first = complete[0];

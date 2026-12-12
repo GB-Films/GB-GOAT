@@ -62,3 +62,16 @@ test('extrae el texto de un PDF real con coordenadas, aunque su orden interno se
   empty.addPage();
   assert.equal((await readExpenseInvoicePdf(Buffer.from(await empty.save()))).issue, 'no_text');
 });
+
+test('lee una factura con referencia a presupuesto, importes en ARS y neto con descuento', () => {
+  const text = invoiceA.map(line => line.replace('Importe Neto Gravado: $', 'Importe Neto Gravado c/ Dto: ARS')
+    .replace('IVA 21%: $', 'IVA 21%: ARS').replace('Importe Total: $', 'Importe Total: ARS')).join('\n')
+    + '\nServicio conforme a presupuesto aprobado';
+  assert.deepEqual(readInvoicePages([text]), expected);
+  for (const heading of ['PRESUPUESTO', 'FACTURA PROFORMA', 'NOTA DE CREDITO A',
+    'PRESUPUESTO 1234', 'NOTA DE CRÉDITO A 00001-00000001', 'PRESUPUESTO N° 123', 'PRESUPUESTO Nº 123']) {
+    assert.equal(readInvoicePages([heading + '\n' + text]).issue, 'unrecognized');
+  }
+  assert.equal(readInvoicePages([text.replace('42.000,00', '41.500,00')]).issue, 'ambiguous_amount');
+  assert.equal(readInvoicePages([text.replace('242.000,00', '242.000,02')]).issue, 'ambiguous_amount');
+});
