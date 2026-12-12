@@ -107,8 +107,8 @@ export function MobileExpenseDocuments(props: MobileExpenseDocumentsProps) {
   const [open, setOpen] = useState(false);
   return <>
     <button type="button" onClick={() => setOpen(true)}
-      className="inline-flex h-8 items-center gap-1 rounded border border-slate-200 bg-white px-2 text-[9px] font-black uppercase tracking-wide text-slate-600">
-      <Paperclip className="h-3 w-3" />Comprobantes
+      className="expense-docs inline-flex items-center justify-center gap-1 rounded-lg bg-slate-100 px-2 text-xs font-semibold text-slate-700">
+      <Paperclip className="h-4 w-4" /><span>Comprobantes</span>
     </button>
     {open && <ProjectDialog title="Comprobantes del gasto" onClose={() => setOpen(false)}>
       <ExpenseDocumentsPanel {...props} />

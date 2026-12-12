@@ -49,7 +49,16 @@ test('desktop area edits save numeric values and show description failures again
     assert.deepEqual(writes.at(-1), { id: item.id, updates: { description: 'Detalle nuevo' } });
     await finish(description, 'Intento sin guardar');
     assert.equal(description.value, item.description);
+    const recover = dom.window.document.querySelector<HTMLButtonElement>('[role="alert"] button')!;
+    assert.equal(recover.textContent, 'Recuperar edición');
     assert([...dom.window.document.querySelectorAll('[role="alert"]')].some(alert => alert.textContent?.includes('El gasto cambió')));
+    const beforeRecovery = writes.length;
+    await act(async () => recover.click());
+    assert.equal(description.value, 'Intento sin guardar');
+    assert.equal(writes.length, beforeRecovery, 'recovery never retries the write automatically');
+    await act(async () => { description.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    assert.equal(description.value, item.description);
+    assert.equal(writes.length, beforeRecovery);
   } finally {
     await act(async () => root.unmount());
     dom.window.close();

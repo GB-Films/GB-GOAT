@@ -320,16 +320,16 @@ export function AssistantChat({ uid, email, globalRole, currentProjectId }: Assi
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="fixed bottom-5 right-4 z-[120] inline-flex items-center gap-2 rounded-full bg-slate-900 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-white shadow-xl transition-colors hover:bg-black"
+          className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-5 right-4 z-[120] inline-flex items-center gap-2 rounded-full bg-slate-900 p-3 lg:px-4 text-[10px] font-black uppercase tracking-widest text-white shadow-xl transition-colors hover:bg-black"
           title="Abrir el asistente"
         >
           <Sparkles className="h-4 w-4" />
-          Asistente
+          <span className="hidden lg:inline">Asistente</span>
         </button>
       )}
 
       {open && (
-        <div className="fixed bottom-5 right-4 z-[120] flex max-h-[80vh] w-[min(94vw,430px)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+        <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-5 right-4 z-[501] flex max-h-[min(80dvh,calc(100dvh-6rem))] w-[min(94vw,430px)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
           <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-slate-900 px-4 py-3 text-white">
             <div className="min-w-0">
               <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest">

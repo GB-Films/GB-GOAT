@@ -58,6 +58,7 @@ import { MobileExpenseDocuments } from './project-detail/MobileExpenseDocuments'
 import { ShootingDateInput } from './project-detail/ShootingDateInput';
 import { ProjectProvidersView } from './project-detail/ProjectProvidersView';
 import { ProjectDialog } from './project-detail/ProjectDialog';
+import { AreaOptions } from './project-detail/AreaOptions';
 import { ControlTotalSync } from './project-detail/ControlTotalSync';
 import { ProjectDataBoundary } from './project-detail/ProjectDataBoundary';
 import { projectLoadStatus, type ProjectLoadState } from '../lib/projectLoadState';
@@ -85,6 +86,7 @@ import { BudgetRowCell } from './project-detail/BudgetRowCell';
 import { DRAGGING_EXPENSE_ROW_CLASS, ExpenseDragHandle } from './project-detail/ExpenseDragHandle';
 import { PaymentModal } from './project-detail/PaymentModal';
 import { ExpenseInvoiceCell, ExpenseReceiptsCell, InvoiceDropOverlay } from './project-detail/ExpenseFileCells';
+import { ExpenseFilters, ExpensePayment, InvoiceNotice, matchesExpenseFilter, type ExpenseFilter } from './project-detail/ExpenseView';
 import { SharedInvoiceRecordsProvider } from '../components/SharedExpenseInvoices';
 import { providerFinanceRequest } from '../lib/providerFinance';
 import { assignScopedExpenseProvider, editScopedAreaExpense, projectAttachmentLink, readProjectAccess, readScopedCash, readScopedProject, readScopedProviders, restrictedProviderBinding, type ScopedProviderOption } from '../lib/projectScopedData';
@@ -138,7 +140,7 @@ const StructureDraggable = Draggable as any;
 
 const tabs = [
   { id: 'resumen', label: 'Resumen', icon: Info },
-  { id: 'presupuesto', label: 'Presu Ppal', icon: DollarSign },
+  { id: 'presupuesto', label: 'Presupuesto', icon: DollarSign },
   { id: 'areas', label: 'Áreas', icon: LayoutGrid },
   { id: 'cajas', label: 'Cajas', icon: Wallet },
   { id: 'saldos', label: 'Finanzas', icon: Wallet },
@@ -770,6 +772,10 @@ export default function ProjectDetail() {
   const [areaExpenseSort, setAreaExpenseSort] = useProjectWorkingView<AreaExpenseSortKey>(user?.uid, id, 'areas.sort', 'manual');
   const [areaExpenseSearch, setAreaExpenseSearch] = useProjectWorkingView(user?.uid, id, 'areas.search', '');
   const [budgetSearch, setBudgetSearch] = useProjectWorkingView(user?.uid, id, 'budget.search', '');
+  const [areaFilter, setAreaFilter] = useProjectWorkingView<ExpenseFilter>(user?.uid, id, 'areas.filter', 'all');
+  const [savedBudgetFilter, setBudgetFilter] = useProjectWorkingView<ExpenseFilter>(user?.uid, id, 'budget.filter', 'all');
+  const budgetFilter = !isProjectAdmin && (savedBudgetFilter === 'paid' || savedBudgetFilter === 'pending')
+    ? 'all' : savedBudgetFilter;
   const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
   const [cashMovements, setCashMovements] = useState<CashMovement[]>([]);
   const [cashRecipientEmail, setCashRecipientEmail] = useState('');
@@ -1366,6 +1372,8 @@ export default function ProjectDetail() {
     }
   };
 
+  const saveBudgetDetails = (itemId: string, updates: Record<string, unknown>) => updateBudgetItem(itemId, updates, true);
+
   const deleteBudgetItem = async (itemId: string) => {
     const currentItem = budgetItems.find((item) => item.id === itemId);
     const itemLabel = currentItem?.description || currentItem?.providerName || 'esta partida';
@@ -1430,6 +1438,9 @@ export default function ProjectDetail() {
     try {
       const docRef = await createBudgetItem(newItem);
       setBudgetItems(items => [...items, { id: docRef.id, ...newItem }]);
+      if (budgetFiltering) setCollapsedBudgetCategories(current => ({ ...current, [area]: false }));
+      setBudgetFilter('all');
+      setBudgetSearch('');
       showExpenseConfirmation('Nuevo gasto agregado en Presu Ppal');
     } catch (e) {
       console.error("Error adding empty row:", e);
@@ -1900,6 +1911,13 @@ export default function ProjectDetail() {
       const docRef = await addDoc(collection(db, 'projects', id, 'areaExpenses'), newItem);
       setAreaExpenses(expenses => [...expenses, { id: docRef.id, ...newItem }]);
       setAreaExpenseSort('manual');
+      if (areaExpenseSearchTerm && !selectedVisibleAreas.includes(area)) setSelectedAreaTabs([...selectedVisibleAreas, area]);
+      if (areaFiltering) {
+        setCollapsedAreas(current => ({ ...current, [area]: false }));
+        setCollapsedAreaSubcategories(current => ({ ...current, [area + '__' + cleanSubcategory]: false }));
+      }
+      setAreaFilter('all');
+      setAreaExpenseSearch('');
       showExpenseConfirmation('Nuevo gasto agregado en Gestión por Áreas');
       if (!isProjectAdmin) {
         void readScopedProject(id).then(({ areaExpenses }) => {
@@ -2408,7 +2426,7 @@ export default function ProjectDetail() {
   // suelta sobre otra subcategoría, otra área o una posición puntual.
   const onAreaExpenseDragEnd = async (result: any) => {
     const { destination, draggableId } = result || {};
-    if (!destination || !id) return;
+    if (areaFiltering || !destination || !id) return;
     const target = parseAreaExpenseDroppableId(destination.droppableId);
     const expense = areaExpenses.find((item) => item.id === draggableId);
     if (!target || !expense || !canEditAreaExpense(expense)) return;
@@ -2463,7 +2481,7 @@ export default function ProjectDetail() {
 
   const renderPaymentLeadTimeCell = (item: any) => (
     <div className={cn(
-      "text-[9px] font-black uppercase tracking-widest text-center px-2 py-1.5 rounded border",
+      "text-[10px] font-medium text-center px-1 py-1 rounded border",
       item.paymentDate ? "bg-slate-50 border-slate-100 text-slate-600" : "bg-white border-slate-100 text-slate-300"
     )}>
       {getPaymentLeadTimeLabel(item.paymentDate, getShootingEndDate(project))}
@@ -3121,6 +3139,7 @@ export default function ProjectDetail() {
       const expense = target.item as AreaExpense;
       const subcategoryKey = `${expense.area}__${cleanAreaExpenseSubcategory(expense.subcategory)}`;
       setAreaExpenseSearch('');
+      setAreaFilter('all');
       setSelectedAreaTabs([expense.area]);
       setCollapsedAreas((current) => ({ ...current, [expense.area]: false }));
       setCollapsedAreaSubcategories((current) => ({ ...current, [subcategoryKey]: false }));
@@ -3128,6 +3147,7 @@ export default function ProjectDetail() {
     } else {
       const item = target.item as BudgetItem;
       setBudgetSearch('');
+      setBudgetFilter('all');
       setCollapsedBudgetCategories((current) => ({ ...current, [item.area]: false }));
       setActiveTab('presupuesto');
     }
@@ -3608,12 +3628,18 @@ export default function ProjectDetail() {
     if (isProjectAdmin) return true;
     return safeArray(userPermissions?.allowedCategories).includes(item.area);
   });
-  const budgetSearchTerm = normalizeText(budgetSearch);
+  const budgetQuery = normalizeText(budgetSearch);
+  const budgetFiltering = Boolean(budgetQuery || budgetFilter !== 'all');
   const areaExpenseSearchTerm = normalizeText(areaExpenseSearch);
-  const filteredBudgetItems = visibleBudgetItems.filter(item => !budgetSearchTerm || normalizeText([
-    item.providerName, item.description, item.area, item.unit, item.total, formatDate(item.paymentDate),
-  ].filter(Boolean).join(' ')).includes(budgetSearchTerm));
-  const filteredBudgetCategories = visibleCategories.filter(area => !budgetSearchTerm || normalizeText(area).includes(budgetSearchTerm) || filteredBudgetItems.some(item => item.area === area));
+  const areaFiltering = Boolean(areaExpenseSearchTerm || areaFilter !== 'all');
+  const filteredBudgetItems = visibleBudgetItems.filter(item =>
+    matchesExpenseFilter(item, budgetFilter, isProjectAdmin && !activeAreas.includes(item.area)) &&
+    (!budgetQuery || normalizeText([
+      item.providerName, item.description, item.area, item.unit, item.total, formatDate(item.paymentDate),
+    ].filter(Boolean).join(' ')).includes(budgetQuery)));
+  const filteredBudgetCategories = visibleCategories.filter(area =>
+    (budgetFilter === 'all' && (!budgetQuery || normalizeText(area).includes(budgetQuery))) ||
+    filteredBudgetItems.some(item => item.area === area));
 
   const visibleCategoryKey = visibleCategories.join('|');
   const selectedVisibleAreas = resolveAreaSelection(visibleCategories, selectedAreaTabs);
@@ -3677,7 +3703,7 @@ export default function ProjectDetail() {
         .filter((item) => hasFullAreaAccess || canSeeAreaSubcategory(item.area, item.subcategory))
         .sort((a, b) => getDateTimestamp(b.updatedAt || b.createdAt) - getDateTimestamp(a.updatedAt || a.createdAt));
       const expenses = allExpenses.filter(matchesAreaExpenseSearch);
-      const spent = expenses.reduce((acc, item) => acc + (Number(item.total) || 0), 0);
+      const spent = allExpenses.reduce((acc, item) => acc + (Number(item.total) || 0), 0);
       const visibleAssigned = hasFullAreaAccess ? assigned : 0;
       const balance = visibleAssigned - spent;
       const usedPercent = visibleAssigned > 0 ? Math.min(100, (spent / visibleAssigned) * 100) : 0;
@@ -3687,6 +3713,13 @@ export default function ProjectDetail() {
         subcategory,
         getAreaSubcategoryBudgetEntry(area, subcategory),
       ]));
+      // Compute balances from every authorized expense, even when a search hides some rows.
+      const subtotals = new Map<string, number>();
+      for (const expense of allExpenses) {
+        const key = normalizeAreaExpenseSubcategory(expense.subcategory);
+        subtotals.set(key, (subtotals.get(key) || 0) + (Number(expense.total) || 0));
+      }
+      const unassignedTotal = subtotals.get(normalizeAreaExpenseSubcategory('')) || 0;
       const unassignedExpenses = sortAreaExpenses(
         canSeeAreaSubcategory(area, '') ? expenses.filter((expense) => !hasAreaExpenseSubcategory(expense.subcategory)) : [],
         areaExpenseSort
@@ -3698,16 +3731,17 @@ export default function ProjectDetail() {
             areaExpenseSort
           );
 
+          const subtotal = subtotals.get(subcategory) || 0;
+          const allocation = subcategoryBudgetByName.get(subcategory);
+          const budget = allocation?.budget || 0;
           return {
             subcategory,
             expenses: groupExpenses,
-            subtotal: groupExpenses.reduce((acc: number, item) => acc + (Number(item.total) || 0), 0),
-             budget: subcategoryBudgetByName.get(subcategory)?.budget || 0,
-             hasBudget: subcategoryBudgetByName.get(subcategory)?.assignBudget || false,
-             balance: (subcategoryBudgetByName.get(subcategory)?.budget || 0) - groupExpenses.reduce((acc: number, item) => acc + (Number(item.total) || 0), 0),
-             usedPercent: (subcategoryBudgetByName.get(subcategory)?.budget || 0) > 0
-               ? Math.min(100, (groupExpenses.reduce((acc: number, item) => acc + (Number(item.total) || 0), 0) / (subcategoryBudgetByName.get(subcategory)?.budget || 1)) * 100)
-              : 0,
+            subtotal,
+            budget,
+            hasBudget: allocation?.assignBudget || false,
+            balance: budget - subtotal,
+            usedPercent: budget > 0 ? Math.min(100, subtotal / budget * 100) : 0,
           };
         })
         .filter((group) => group.expenses.length > 0 || !searchTerm
@@ -3718,10 +3752,10 @@ export default function ProjectDetail() {
           ? [{
               subcategory: '',
               expenses: unassignedExpenses,
-              subtotal: unassignedExpenses.reduce((acc, item) => acc + (Number(item.total) || 0), 0),
+              subtotal: unassignedTotal,
               budget: 0,
                hasBudget: false,
-              balance: -unassignedExpenses.reduce((acc, item) => acc + (Number(item.total) || 0), 0),
+              balance: -unassignedTotal,
               usedPercent: 0,
             }]
           : []),
@@ -3760,13 +3794,22 @@ export default function ProjectDetail() {
     })
   ), [areaExpenseSearch, areaExpenseSort, areaExpenseSubcategoriesByArea, displayedAreaExpenses, budgetItems, isProjectAdmin, project?.categoryBudgets, project?.areaExpenseSubcategories, project?.areaExpenseSubcategoryBudgets, userAllowedSubcategories, userPermissions, visibleCategoryKey]);
 
-  const selectedAreaDashboardRows = searchedExpenseAreas<(typeof areaDashboardRows)[number]>(areaDashboardRows, selectedVisibleAreas, areaExpenseSearchTerm);
-  const areaDashboardTotals = selectedAreaDashboardRows.reduce((acc, row) => ({
+  const searchedRows = searchedExpenseAreas<(typeof areaDashboardRows)[number]>(areaDashboardRows, selectedVisibleAreas, areaExpenseSearchTerm);
+  // Filter only the visible lists. Keep area budgets and their balances independent of payment status.
+  const selectedAreaDashboardRows = areaFilter === 'all' ? searchedRows : searchedRows.map(row => {
+    const expenses = row.expenses.filter(item => matchesExpenseFilter(item, areaFilter));
+    const matches = new Set(expenses);
+    const subcategoryGroups = row.subcategoryGroups.map(group => ({
+      ...group, expenses: group.expenses.filter(item => matches.has(item)),
+    })).filter(group => group.expenses.length);
+    return { ...row, expenses, subcategoryGroups };
+  }).filter(row => row.expenses.length);
+  const visibleExpenseCount = selectedAreaDashboardRows.reduce((count, row) => count + row.expenses.length, 0);
+  const areaDashboardTotals = searchedRows.reduce((acc, row) => ({
     assigned: acc.assigned + row.assigned,
     spent: acc.spent + row.spent,
     balance: acc.balance + row.balance,
-    records: acc.records + row.expenses.length,
-  }), { assigned: 0, spent: 0, balance: 0, records: 0 });
+  }), { assigned: 0, spent: 0, balance: 0 });
   const subcategoryBudgetCapacity = subcategoryBudgetDraft
     ? getSubcategoryBudgetCapacity(
         getCategoryBudget(project, budgetItems, subcategoryBudgetDraft.area),
@@ -3788,7 +3831,7 @@ export default function ProjectDetail() {
 
   const onAreaStructureDragEnd = async (result: any) => {
     const { source, destination, type } = result || {};
-    if (!destination || !id || isSavingAreaStructure) return;
+    if (areaFiltering || !destination || !id || isSavingAreaStructure) return;
     if (source.droppableId === destination.droppableId && source.index === destination.index) return;
 
     if (type === 'area-category') {
@@ -3816,7 +3859,7 @@ export default function ProjectDetail() {
       return;
     }
 
-    if (type !== 'area-subcategory' || areaExpenseSearch.trim()) return;
+    if (type !== 'area-subcategory') return;
     const prefix = 'area-subcategories|';
     if (!source.droppableId.startsWith(prefix) || !destination.droppableId.startsWith(prefix)) return;
     const sourceArea = decodeURIComponent(source.droppableId.slice(prefix.length));
@@ -4028,7 +4071,7 @@ export default function ProjectDetail() {
         }
       }}
       className={cn(
-        'relative rounded-lg border bg-white p-2 shadow-sm transition-colors',
+        'expense-card relative rounded-xl border bg-white p-3 transition-colors',
         expenseNeedsProviderRegistration(item, providers, registrationEvidence) && '!border-amber-200 !bg-amber-50/60',
         dragOverExpenseId === item.id
           ? 'border-emerald-400 bg-emerald-50 ring-2 ring-emerald-300'
@@ -4051,7 +4094,7 @@ export default function ProjectDetail() {
             disabled={!canEdit}
           />
           <div className="mt-0.5">
-            <BudgetRowCell item={item} onUpdate={onUpdate} type="description" disabled={!canEdit} />
+            <BudgetRowCell item={item} onUpdate={saveBudgetDetails} type="description" disabled={!canEdit} />
           </div>
         </div>
         <MobileExpenseAmount item={item} paidAmount={getPaymentTotal(item)}
@@ -4059,26 +4102,19 @@ export default function ProjectDetail() {
           onUpdate={(rowId, updates) => collectionName === 'budgetItems' ? updateBudgetItem(rowId, updates, true) : updateAreaExpense(rowId, updates, true)} />
       </div>
 
-      <div className="mt-1.5 flex flex-wrap items-center gap-1">
-        <div className="w-[78px] rounded border border-slate-100 bg-slate-50 px-1 py-0.5 [&_button]:h-7 [&_button]:px-1 [&_button]:py-0 [&_button]:text-[8px]">
+      <InvoiceNotice item={item} />
+      <div className="expense-actions">
+        <div className="expense-date">
           {renderPaymentScheduleCell(item, collectionName, !canEditPaymentDateForItem(item, collectionName))}
         </div>
         {renderMobileExpenseDocuments(item, collectionName)}
-        <button
-          type="button"
-          disabled={!canViewPaymentForItem(item, collectionName)}
-          onClick={() => openPaymentModal(item, collectionName)}
-          className={cn('ml-auto inline-flex h-8 items-center gap-1 rounded border px-2 text-[9px] font-black uppercase tracking-widest', getPaymentTotal(item) > 0 || item.paid ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-900 bg-slate-900 text-white disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400')}
-        >
-          <Wallet className="h-3 w-3" />
-          {isInternalBudgetEstimate(item) ? 'Estimación' : item.paid || (Number(item.total) > 0 && getPaymentTotal(item) >= Number(item.total)) ? 'Pagado' : 'Pagos'}
-        </button>
+        <ExpensePayment item={item} disabled={!canViewPaymentForItem(item, collectionName)} onClick={() => openPaymentModal(item, collectionName)} />
         {canDelete && (
           <button
             type="button"
             onClick={() => onDelete(item.id)}
             className="inline-flex h-7 w-7 items-center justify-center rounded border border-red-100 bg-red-50 text-red-600"
-            title="Eliminar gasto"
+            aria-label="Eliminar gasto" title="Eliminar gasto"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
@@ -5620,15 +5656,16 @@ export default function ProjectDetail() {
 
       </div>
 
-      <nav className="relative z-[120] mb-2 mt-2 flex gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-slate-100/95 px-2 py-1.5 text-[9px] font-bold shadow-md backdrop-blur scrollbar-hide sm:mb-4 sm:gap-1.5 sm:px-4 sm:py-2 sm:text-xs lg:sticky lg:top-0">
+      <nav className="relative z-[120] mb-2 mt-2 flex gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white/95 px-2 py-1.5 text-xs font-semibold shadow-sm backdrop-blur scrollbar-hide sm:mb-4 sm:gap-1.5 sm:px-4 sm:py-2 sm:text-xs lg:sticky lg:top-0">
         {visibleTabs.map((tab) => (
           <button
             key={tab.id}
+            aria-current={activeTab === tab.id ? "page" : undefined}
             onClick={() => setActiveTab(tab.id)}
             className={cn(
-              "flex items-center gap-1 rounded-lg border px-2 py-1.5 whitespace-nowrap transition-all sm:gap-1.5 sm:px-3 sm:py-2",
+              "flex min-h-10 items-center gap-1 rounded-lg border px-2 py-1.5 whitespace-nowrap transition-colors sm:gap-1.5 sm:px-2 sm:py-2",
               activeTab === tab.id
-                ? "bg-white border-blue-200 text-blue-700 shadow-lg shadow-slate-300/50"
+                ? "bg-slate-900 border-slate-900 text-white"
                 : "border-transparent text-slate-600 hover:text-slate-950 hover:bg-white/70"
             )}
           >
@@ -5954,7 +5991,7 @@ export default function ProjectDetail() {
         )}
 
         {activeTab === 'presupuesto' && (
-          <div className="space-y-2 pb-20 sm:space-y-4">
+          <div className="space-y-2 pb-20 sm:space-y-3">
             <header className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm sm:flex-wrap sm:p-3">
               <div>
                 <h2 className="text-base font-bold text-slate-900">Presupuesto</h2>
@@ -5998,7 +6035,7 @@ export default function ProjectDetail() {
                 {canEditMainBudget && (
                   <button 
                     onClick={addCategory}
-                    className="flex items-center justify-center gap-2 rounded bg-black px-3 py-2 text-[9px] font-bold uppercase tracking-widest text-white transition-all hover:bg-slate-800 sm:px-4 sm:text-[10px]"
+                    className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold hover:bg-slate-50"
                   >
                     <Plus className="w-3 h-3" />
                     Nueva Categoría
@@ -6008,22 +6045,23 @@ export default function ProjectDetail() {
             </header>
 
             <div className="flex flex-wrap items-center gap-3">
-              <div className="flex min-w-[220px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1">
+              <div className="flex min-h-10 min-w-[220px] flex-1 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1">
                 <Search className="h-3.5 w-3.5 text-slate-400" />
                 <input value={budgetSearch} onChange={event => setBudgetSearch(event.target.value)}
-                  placeholder="Buscar gasto en Presu Ppal..." aria-label="Buscar gasto en Presu Ppal"
-                  className="w-full bg-transparent text-[10px] font-bold text-slate-700 placeholder:text-slate-300 focus:outline-none" />
+                  placeholder="Buscar gasto…" aria-label="Buscar gasto en Presu Ppal"
+                  className="w-full bg-transparent text-sm text-slate-800 placeholder:text-slate-500 focus:outline-none" />
                 {budgetSearch && <button type="button" onClick={() => setBudgetSearch('')} title="Limpiar búsqueda"><X className="h-3 w-3 text-slate-400" /></button>}
               </div>
-              {budgetSearchTerm && <span className="text-[10px] text-slate-500">{filteredBudgetItems.length} de {visibleBudgetItems.length} gastos · los totales del proyecto se conservan</span>}
+              <ExpenseFilters value={budgetFilter} onChange={setBudgetFilter} payments={isProjectAdmin} />
+              {budgetFiltering && <span className="text-[10px] text-slate-500">{filteredBudgetItems.length} de {visibleBudgetItems.length} gastos · los totales del proyecto se conservan</span>}
             </div>
-            {budgetSearchTerm && !filteredBudgetCategories.length && <p className="rounded-lg border border-slate-200 bg-white p-4 text-xs text-slate-500">No hay categorías o gastos que coincidan con la búsqueda.</p>}
+            {budgetFiltering && !filteredBudgetCategories.length && <p className="rounded-lg border border-slate-200 bg-white p-4 text-xs text-slate-500">No hay categorías o gastos que coincidan con la búsqueda.</p>}
             <div className="space-y-3 md:hidden">
               {filteredBudgetCategories.map((area) => {
                 const areaItems = filteredBudgetItems
                   .filter((item) => item.area === area)
                   .sort((a, b) => (a.order || 0) - (b.order || 0));
-                const isCollapsed = expenseGroupCollapsed(collapsedCategories[area], budgetSearchTerm);
+                const isCollapsed = !budgetFiltering && Boolean(collapsedCategories[area]);
                 const areaTotal = getCategoryBudget(project, budgetItems, area);
 
                 return (
@@ -6032,9 +6070,9 @@ export default function ProjectDetail() {
                       <button
                         type="button"
                         onClick={() => toggleCategory(area)}
-                        disabled={Boolean(budgetSearchTerm)} aria-expanded={!isCollapsed}
+                        disabled={budgetFiltering} aria-expanded={!isCollapsed}
                         className="p-1 text-slate-300 hover:text-white"
-                        title={budgetSearchTerm ? 'Resultados desplegados durante la búsqueda' : isCollapsed ? 'Expandir categoría' : 'Colapsar categoría'}
+                        title={budgetFiltering ? 'Resultados desplegados al filtrar' : isCollapsed ? 'Expandir categoría' : 'Colapsar categoría'}
                       >
                         {isCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
                       </button>
@@ -6074,10 +6112,10 @@ export default function ProjectDetail() {
                           <button
                             type="button"
                             onClick={() => addEmptyRow(area)}
-                            className="flex h-8 w-full items-center justify-center gap-1.5 rounded border border-dashed border-slate-200 bg-white text-[9px] font-black uppercase tracking-widest text-slate-300 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-600"
+                            className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
                           >
                             <Plus className="h-3 w-3" />
-                            Nuevo Gasto
+                            Nuevo gasto
                           </button>
                         )}
                       </div>
@@ -6092,23 +6130,23 @@ export default function ProjectDetail() {
             </div>
 
             <div className="hidden overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm md:block">
-              <div className="overflow-x-auto">
-              <div className="min-w-[1360px]">
+              <div className="expense-table overflow-x-auto">
+              <div className="min-w-[1016px]">
                 {/* Header Row */}
-                <div className="grid grid-cols-[minmax(160px,1.45fr)_minmax(180px,1.6fr)_144px_100px_48px_92px_96px_104px_112px_78px] items-center gap-2 whitespace-nowrap border-b border-slate-200 bg-slate-50 px-6 py-1.5 leading-3">
-                  <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Proveedor / Concepto</div>
-                  <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Descripción Detallada</div>
+                <div className="expense-heading grid expense-grid items-center gap-2 whitespace-nowrap border-b border-slate-200 bg-slate-50 px-6 py-1.5 leading-3">
+                  <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Proveedor</div>
+                  <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Descripción</div>
                   <div className="text-center text-[10px] font-bold uppercase tracking-widest text-slate-400">Factura</div>
                   <div className="text-center text-[10px] font-bold uppercase tracking-widest text-slate-400">P. Unitario</div>
                   <div className="text-center text-[10px] font-bold uppercase tracking-widest text-slate-400">Cant.</div>
                   <div className="text-right text-[10px] font-bold uppercase tracking-widest text-slate-400">Total</div>
-                  <div className="text-center text-[10px] font-bold uppercase tracking-widest text-slate-400">Fecha Pago</div>
-                  <div className="text-center text-[10px] font-bold uppercase tracking-widest text-slate-400">Rodaje a Pago</div>
-                  <div className="text-center text-[10px] font-bold uppercase tracking-widest text-slate-400">Otros Docs</div>
-                  <div className="text-center text-[10px] font-bold uppercase tracking-widest text-slate-400">Pagado</div>
+                  <div className="text-center text-[10px] font-bold uppercase tracking-widest text-slate-400">Fecha de pago</div>
+                  <div className="text-center text-[10px] font-bold uppercase tracking-widest text-slate-400">Plazo</div>
+                  <div className="text-center text-[10px] font-bold uppercase tracking-widest text-slate-400">Otros</div>
+                  <div className="text-center text-[10px] font-bold uppercase tracking-widest text-slate-400">Pagos</div>
                 </div>
 
-                <DragDropContext onDragEnd={canEditMainBudget && !budgetSearchTerm ? onDragEnd : () => {}}>
+                <DragDropContext onDragEnd={canEditMainBudget && !budgetFiltering ? onDragEnd : () => {}}>
                   <Droppable droppableId="all-categories" type="category">
                     {(provided) => (
                       <div {...provided.droppableProps} ref={provided.innerRef}>
@@ -6116,12 +6154,12 @@ export default function ProjectDetail() {
                           const areaItems = filteredBudgetItems
                             .filter(i => i.area === area)
                             .sort((a, b) => (a.order || 0) - (b.order || 0));
-                          const isCollapsed = expenseGroupCollapsed(collapsedCategories[area], budgetSearchTerm);
+                          const isCollapsed = !budgetFiltering && Boolean(collapsedCategories[area]);
                           const areaTotal = getCategoryBudget(project, budgetItems, area);
 
                           const DraggableComponent = Draggable as any;
                           return (
-                            <DraggableComponent key={area} draggableId={area} index={areaIndex} isDragDisabled={!canEditMainBudget || Boolean(budgetSearchTerm)}>
+                            <DraggableComponent key={area} draggableId={area} index={areaIndex} isDragDisabled={!canEditMainBudget || budgetFiltering}>
                               {(provided: any) => (
                                 <div
                                   ref={provided.innerRef}
@@ -6136,8 +6174,8 @@ export default function ProjectDetail() {
                                       </div>
                                       <button 
                                         onClick={() => toggleCategory(area)}
-                                        disabled={Boolean(budgetSearchTerm)} aria-expanded={!isCollapsed}
-                                        title={budgetSearchTerm ? 'Resultados desplegados durante la búsqueda' : isCollapsed ? 'Expandir categoría' : 'Colapsar categoría'}
+                                        disabled={budgetFiltering} aria-expanded={!isCollapsed}
+                                        title={budgetFiltering ? 'Resultados desplegados al filtrar' : isCollapsed ? 'Expandir categoría' : 'Colapsar categoría'}
                                         className="p-1 text-slate-300 hover:text-white transition-colors"
                                       >
                                         {isCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
@@ -6196,7 +6234,7 @@ export default function ProjectDetail() {
                                           {areaItems.map((item, index) => {
                                             const DraggableComponent = Draggable as any;
                                             return (
-                                              <DraggableComponent key={item.id} draggableId={item.id} index={index} isDragDisabled={Boolean(budgetSearchTerm) || !canEditMainBudget}>
+                                              <DraggableComponent key={item.id} draggableId={item.id} index={index} isDragDisabled={budgetFiltering || !canEditMainBudget}>
                                                 {(provided: any, snapshot: any) => (
                                                   <div
                                                     ref={provided.innerRef}
@@ -6232,10 +6270,10 @@ export default function ProjectDetail() {
                                                     <div className="flex w-full items-center">
                                                       <ExpenseDragHandle
                                                         dragHandleProps={provided.dragHandleProps}
-                                                        disabled={!canEditMainBudget || Boolean(budgetSearchTerm)}
-                                                        className="mr-2"
+                                                        disabled={!canEditMainBudget || budgetFiltering}
+                                                        className="absolute left-1"
                                                       />
-                                                      <div className="grid w-full grid-cols-[minmax(160px,1.45fr)_minmax(180px,1.6fr)_144px_100px_48px_92px_96px_104px_112px_78px] items-center gap-2">
+                                                      <div className="grid w-full expense-grid items-center gap-2">
                                                         <div>
                                                           <BudgetRowCell 
                                                             item={item} 
@@ -6253,16 +6291,16 @@ export default function ProjectDetail() {
                                                         <div>
                                                           <BudgetRowCell 
                                                             item={item} 
-                                                            onUpdate={updateBudgetItem} 
+                                                            onUpdate={saveBudgetDetails}
                                                             type="description"
                                                             disabled={!canEditMainBudget}
                                                           />
                                                         </div>
-                                                        <div>{renderExpenseInvoiceCell(item, 'budgetItems')}</div>
+                                                        <div>{renderExpenseInvoiceCell(item, 'budgetItems')}<InvoiceNotice item={item} /></div>
                                                         <div>
                                                           <BudgetRowCell 
                                                             item={item} 
-                                                            onUpdate={updateBudgetItem} 
+                                                            onUpdate={saveBudgetDetails}
                                                             type="price"
                                                             disabled={!canEditMainBudget}
                                                           />
@@ -6270,13 +6308,13 @@ export default function ProjectDetail() {
                                                         <div className="text-center font-mono">
                                                           <BudgetRowCell 
                                                             item={item} 
-                                                            onUpdate={updateBudgetItem} 
+                                                            onUpdate={saveBudgetDetails}
                                                             type="quantity"
                                                             disabled={!canEditMainBudget}
                                                           />
                                                         </div>
                                                         <div className="text-right text-xs font-bold text-slate-900">
-                                                          ${item.total?.toLocaleString()}
+                                                          ${item.total?.toLocaleString('es-AR')}
                                                         </div>
                                                         <div>
                                                           {renderPaymentScheduleCell(item, 'budgetItems', !canEditPaymentDateForItem(item, 'budgetItems'))}
@@ -6317,12 +6355,12 @@ export default function ProjectDetail() {
                                             <button
                                               type="button"
                                               onClick={() => addEmptyRow(area)}
-                                              className="group grid h-6 w-full grid-cols-12 items-center border-b border-dashed border-slate-200 bg-white px-4 text-slate-300 transition-colors hover:bg-slate-50 hover:text-slate-600"
+                                              className="flex min-h-10 w-full items-center justify-center border-t border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-950"
                                               title="Agregar nuevo gasto"
                                             >
-                                              <span className="col-span-12 flex items-center justify-center gap-1.5 text-[9px] font-black uppercase tracking-widest">
+                                              <span className="flex items-center justify-center gap-1.5 text-xs font-semibold">
                                                 <Plus className="h-3 w-3" />
-                                                Nuevo Gasto
+                                                Nuevo gasto
                                               </span>
                                             </button>
                                           )}
@@ -6357,20 +6395,65 @@ export default function ProjectDetail() {
 
         {activeTab === 'areas' && (
           <div className="space-y-2 pb-20 sm:space-y-4">
-            <header className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
-              <div>
-                <h2 className="text-base font-bold text-slate-900">Áreas</h2>
-              </div>
+            <header className="flex items-center justify-between gap-2">
+              <h2 className="sr-only">Áreas</h2>
+            <div className="min-w-0 flex-1 flex items-center gap-2 p-1 rounded-lg overflow-x-auto scrollbar-hide">
+              {visibleCategories.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => saveSelectedAreaTabs(visibleCategories)}
+                    disabled={Boolean(areaExpenseSearchTerm)} title={areaExpenseSearchTerm ? 'Limpiá la búsqueda para filtrar áreas' : undefined}
+                    className="shrink-0 px-3 py-2 text-xs font-medium rounded-md bg-white border border-slate-200 text-slate-500 hover:border-black hover:text-black transition-colors"
+                  >
+                    Todas
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => saveSelectedAreaTabs([])}
+                    disabled={Boolean(areaExpenseSearchTerm)} title={areaExpenseSearchTerm ? 'Limpiá la búsqueda para filtrar áreas' : undefined}
+                    className="shrink-0 px-3 py-2 text-xs font-medium rounded-md bg-white border border-slate-200 text-slate-500 hover:border-black hover:text-black transition-colors"
+                  >
+                    Limpiar
+                  </button>
+                  <div className="h-6 w-px shrink-0 bg-slate-200" />
+                </>
+              )}
+              {visibleCategories.map((area) => (
+                <button
+                  key={area} aria-pressed={selectedVisibleAreas.includes(area)}
+                  disabled={Boolean(areaExpenseSearchTerm)} title={areaExpenseSearchTerm ? 'Limpiá la búsqueda para filtrar áreas' : undefined}
+                  onClick={() => saveSelectedAreaTabs(
+                    selectedVisibleAreas.includes(area)
+                      ? selectedVisibleAreas.filter((item) => item !== area)
+                      : [...selectedVisibleAreas, area]
+                  )}
+                  className={cn(
+                    "px-4 py-2 text-xs font-semibold rounded-md transition-all whitespace-nowrap",
+                    selectedVisibleAreas.includes(area)
+                      ? "bg-slate-900 text-white shadow-sm"
+                      : "text-slate-600 hover:text-slate-900"
+                  )}
+                >
+                  {area}
+                </button>
+              ))}
+              {activeAreas.length === 0 && (
+                <div className="px-4 py-2 text-[10px] text-slate-400 uppercase font-bold tracking-widest">
+                  No hay áreas activas para gestión
+                </div>
+              )}
+            </div>
               {isProjectAdmin && (
                 <div className="relative" ref={areaSelectorRef}>
-                  <button 
+                  <button
                     onClick={() => setIsAreaSelectorOpen(!isAreaSelectorOpen)}
-                    className="flex items-center justify-center gap-2 rounded bg-black px-3 py-2 text-[9px] font-bold uppercase tracking-widest text-white transition-all hover:bg-slate-800 sm:px-4 sm:text-[10px]"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold hover:bg-slate-50"
                   >
                     <Plus className="w-3 h-3" />
-                    {isAreaSelectorOpen ? 'Cancelar' : 'Activar Nueva Área'}
+                    {isAreaSelectorOpen ? 'Cancelar' : 'Activar área'}
                   </button>
- 
+
                   {isAreaSelectorOpen && (
                     <div className="absolute right-0 mt-2 w-64 bg-white border border-slate-200 rounded-xl shadow-xl z-[110] p-2 max-h-80 overflow-y-auto">
                       <div className="text-[9px] font-black uppercase text-slate-400 tracking-widest px-3 py-2 border-b border-slate-50 mb-2">Selecciona un área</div>
@@ -6398,58 +6481,10 @@ export default function ProjectDetail() {
               )}
             </header>
 
-            {/* Multi-select buttons for Active Areas */}
-            <div className="flex flex-col lg:flex-row gap-2">
-            <div className="flex-1 flex items-center gap-2 p-1 bg-slate-100 rounded-lg overflow-x-auto scrollbar-hide">
-              {visibleCategories.length > 0 && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => saveSelectedAreaTabs(visibleCategories)}
-                    disabled={Boolean(areaExpenseSearchTerm)} title={areaExpenseSearchTerm ? 'Limpiá la búsqueda para filtrar áreas' : undefined}
-                    className="shrink-0 px-3 py-2 text-[9px] uppercase font-black tracking-widest rounded-md bg-white border border-slate-200 text-slate-500 hover:border-black hover:text-black transition-colors"
-                  >
-                    Todas
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => saveSelectedAreaTabs([])}
-                    disabled={Boolean(areaExpenseSearchTerm)} title={areaExpenseSearchTerm ? 'Limpiá la búsqueda para filtrar áreas' : undefined}
-                    className="shrink-0 px-3 py-2 text-[9px] uppercase font-black tracking-widest rounded-md bg-white border border-slate-200 text-slate-500 hover:border-black hover:text-black transition-colors"
-                  >
-                    Limpiar
-                  </button>
-                  <div className="h-6 w-px shrink-0 bg-slate-200" />
-                </>
-              )}
-              {visibleCategories.map((area) => (
-                <button
-                  key={area}
-                  disabled={Boolean(areaExpenseSearchTerm)} title={areaExpenseSearchTerm ? 'Limpiá la búsqueda para filtrar áreas' : undefined}
-                  onClick={() => saveSelectedAreaTabs(
-                    selectedVisibleAreas.includes(area)
-                      ? selectedVisibleAreas.filter((item) => item !== area)
-                      : [...selectedVisibleAreas, area]
-                  )}
-                  className={cn(
-                    "px-4 py-2 text-[10px] uppercase font-bold tracking-widest rounded-md transition-all whitespace-nowrap",
-                    selectedVisibleAreas.includes(area)
-                      ? "bg-slate-900 text-white shadow-sm"
-                      : "text-slate-400 hover:text-slate-600"
-                  )}
-                >
-                  {area}
-                </button>
-              ))}
-              {activeAreas.length === 0 && (
-                <div className="px-4 py-2 text-[10px] text-slate-400 uppercase font-bold tracking-widest">
-                  No hay áreas activas para gestión
-                </div>
-              )}
-            </div>
-            <div className="grid min-w-0 grid-cols-2 gap-2 sm:flex sm:shrink-0 sm:items-center">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="expense-search grid w-full sm:w-auto min-w-0 grid-cols-2 gap-2 sm:flex sm:shrink-0 sm:items-center">
               <div className="flex min-w-0 items-center gap-1.5 px-2 py-1 bg-white border border-slate-200 rounded-lg sm:gap-2 sm:px-3">
-                <span className="shrink-0 text-[9px] font-black uppercase tracking-widest text-slate-400">Orden</span>
+                <span className="sr-only">Orden</span>
                 <select
                   aria-label="Orden de gastos de áreas"
                   value={areaExpenseSort}
@@ -6468,22 +6503,25 @@ export default function ProjectDetail() {
                   value={areaExpenseSearch}
                   onChange={(event) => setAreaExpenseSearch(event.target.value)}
                   placeholder="Buscar gasto..."
-                  className="min-w-0 w-full bg-transparent text-[10px] font-bold text-slate-700 placeholder:text-slate-300 focus:outline-none"
+                  className="min-w-0 w-full bg-transparent text-sm text-slate-800 placeholder:text-slate-500 focus:outline-none"
                 />
                 {areaExpenseSearch && <button type="button" onClick={() => setAreaExpenseSearch('')} aria-label="Limpiar búsqueda en Áreas" title="Limpiar búsqueda"><X className="h-3 w-3 text-slate-400" /></button>}
               </div>
             </div>
+              <ExpenseFilters value={areaFilter} onChange={setAreaFilter} />
+              {areaFiltering && <span role="status" className="text-xs text-slate-600">
+                {visibleExpenseCount} {visibleExpenseCount === 1 ? 'gasto' : 'gastos'}{areaExpenseSearchTerm && ' en todas las áreas habilitadas'}
+                {' · Totales por área sin filtrar'}
+              </span>}
             </div>
-
-            {areaExpenseSearchTerm && <p role="status" className="text-[10px] text-slate-500">{areaDashboardTotals.records} gastos encontrados · búsqueda en todas las áreas habilitadas · resultados desplegados</p>}
             {selectedAreaDashboardRows.length > 0 && (
               <div className="space-y-4">
-                <AreaBudgetSummary
+                {searchedRows.length > 1 && <AreaBudgetSummary
                   assigned={areaDashboardTotals.assigned}
                   spent={areaDashboardTotals.spent}
                   balance={areaDashboardTotals.balance}
-                  areas={selectedAreaDashboardRows.map(row => row.area)}
-                />
+                  areas={searchedRows.map(row => row.area)}
+                />}
 
                 <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
                 <DragDropContext
@@ -6501,7 +6539,7 @@ export default function ProjectDetail() {
                   }}
                   onDragEnd={onAreaDragEnd}
                 >
-                <Droppable droppableId="area-category-list" type="area-category" isDropDisabled={!isProjectAdmin || Boolean(areaExpenseSearch.trim())}>
+                <Droppable droppableId="area-category-list" type="area-category" isDropDisabled={!isProjectAdmin || areaFiltering}>
                 {(categoryListProvided) => (
                 <div
                   ref={categoryListProvided.innerRef}
@@ -6514,7 +6552,7 @@ export default function ProjectDetail() {
                   key={areaRow.area}
                   draggableId={`area-category|${encodeURIComponent(areaRow.area)}`}
                   index={areaIndex}
-                  isDragDisabled={!isProjectAdmin || isSavingAreaStructure || Boolean(areaExpenseSearch.trim())}
+                  isDragDisabled={!isProjectAdmin || isSavingAreaStructure || areaFiltering}
                 >
                 {(categoryProvided: any, categorySnapshot: any) => (
                 <div
@@ -6541,8 +6579,8 @@ export default function ProjectDetail() {
                       {isProjectAdmin && (
                         <div
                           {...categoryProvided.dragHandleProps}
-                          className={cn('cursor-grab rounded p-1 text-slate-300 hover:bg-white/10 hover:text-white', Boolean(areaExpenseSearch.trim()) && 'cursor-not-allowed opacity-40')}
-                          title={areaExpenseSearch.trim() ? 'Quitá la búsqueda para ordenar categorías' : `Mover categoría ${areaRow.area}`}
+                          className={cn('cursor-grab rounded p-1 text-slate-300 hover:bg-white/10 hover:text-white', areaFiltering && 'cursor-not-allowed opacity-40')}
+                          title={areaFiltering ? 'Quitá los filtros para ordenar categorías' : `Mover categoría ${areaRow.area}`}
                           aria-label={`Mover categoría ${areaRow.area}`}
                         >
                           <GripVertical className="h-4 w-4" />
@@ -6552,79 +6590,53 @@ export default function ProjectDetail() {
                          type="button"
                          onClick={() => toggleCategory(areaRow.area)}
                          className="p-1 text-slate-300 hover:text-white transition-colors"
-                         disabled={Boolean(areaExpenseSearchTerm)} aria-expanded={!expenseGroupCollapsed(collapsedCategories[areaRow.area], areaExpenseSearchTerm)}
-                         title={areaExpenseSearchTerm ? 'Resultados desplegados durante la búsqueda' : collapsedCategories[areaRow.area] ? 'Expandir área' : 'Colapsar área'}
+                         disabled={areaFiltering} aria-expanded={!expenseGroupCollapsed(collapsedCategories[areaRow.area], areaExpenseSearchTerm, areaFilter !== 'all')}
+                         title={areaFiltering ? 'Resultados desplegados al filtrar' : collapsedCategories[areaRow.area] ? 'Expandir área' : 'Colapsar área'}
                        >
-                          {expenseGroupCollapsed(collapsedCategories[areaRow.area], areaExpenseSearchTerm) || structureDragKind === 'area-category' ? <ChevronRight className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                          {expenseGroupCollapsed(collapsedCategories[areaRow.area], areaExpenseSearchTerm, areaFilter !== 'all') || structureDragKind === 'area-category' ? <ChevronRight className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                        </button>
-                      <h3 className="min-w-0 text-[10px] sm:text-[12px] font-black uppercase tracking-widest sm:tracking-[0.18em] text-white flex items-center gap-1.5 sm:gap-2">
+                      <h3 className="min-w-0 text-sm font-semibold text-white flex items-center gap-1.5 sm:gap-2">
                         <LayoutGrid className="w-3 h-3 shrink-0" />
                         <span className="truncate">{areaRow.area}</span>
                       </h3>
-                      {isProjectAdmin && (
-                        <div className="flex shrink-0 items-center gap-2">
-                          <button 
-                            onClick={() => removeActiveArea(areaRow.area)}
-                            className="hidden sm:inline text-[9px] text-slate-400 hover:text-red-300 font-bold uppercase tracking-widest transition-colors"
-                            title="Desactivar gestión de esta área"
-                          >
-                            Desactivar Gestión
-                          </button>
-                          <button
-                            onClick={() => deleteActiveArea(areaRow.area)}
-                            disabled={deletingAreaName === areaRow.area}
-                            className="inline-flex items-center gap-1 text-[9px] font-bold uppercase tracking-widest text-red-300 transition-colors hover:text-red-200 disabled:cursor-not-allowed disabled:opacity-50"
-                            title="Eliminar el área y toda su información cargada"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                            {deletingAreaName === areaRow.area ? 'Eliminando...' : 'Eliminar Área'}
-                          </button>
-                        </div>
-                      )}
+                      {isProjectAdmin && <AreaOptions area={areaRow.area}
+                        deleting={deletingAreaName === areaRow.area} onDeactivate={() => removeActiveArea(areaRow.area)}
+                        onDelete={() => deleteActiveArea(areaRow.area)} />}
                     </div>
-                     <div className="flex w-full flex-wrap items-center justify-between gap-1.5 sm:w-auto sm:justify-end sm:gap-2">
-                      <div className="grid min-w-[210px] flex-1 grid-cols-3 gap-1 sm:min-w-[330px] sm:flex-none sm:gap-2">
+                     <div className="flex w-full flex-wrap items-center justify-end gap-1 sm:w-auto sm:gap-2">
+                      <div className="grid w-full grid-cols-3 gap-1 sm:min-w-[310px] sm:w-auto sm:gap-2">
                         <div className="rounded border border-white/10 bg-white/10 px-2 py-1">
-                          <div className="text-[7px] font-bold uppercase tracking-widest text-slate-300 sm:text-[8px]">Asignado</div>
-                          <div className="truncate font-mono text-[10px] font-black text-white sm:text-xs">${areaRow.assigned.toLocaleString()}</div>
+                          <div className="text-[11px] font-medium text-slate-300">Asignado</div>
+                          <div className="wrap-anywhere tabular-nums text-xs font-semibold text-white">${areaRow.assigned.toLocaleString('es-AR')}</div>
                         </div>
                         <div className="rounded border border-white/10 bg-white/10 px-2 py-1">
-                          <div className="text-[7px] font-bold uppercase tracking-widest text-slate-300 sm:text-[8px]">Gastado</div>
-                          <div className="truncate font-mono text-[10px] font-black text-red-300 sm:text-xs">${areaRow.spent.toLocaleString()}</div>
+                          <div className="text-[11px] font-medium text-slate-300">Gastado</div>
+                          <div className="wrap-anywhere tabular-nums text-xs font-semibold text-white">${areaRow.spent.toLocaleString('es-AR')}</div>
                         </div>
                         <div className="rounded border border-white/10 bg-white/10 px-2 py-1">
-                          <div className="text-[7px] font-bold uppercase tracking-widest text-slate-300 sm:text-[8px]">Saldo</div>
-                          <div className={cn("truncate font-mono text-[10px] font-black sm:text-xs", areaRow.balance >= 0 ? "text-emerald-300" : "text-red-300")}>${areaRow.balance.toLocaleString()}</div>
+                          <div className="text-[11px] font-medium text-slate-300">Saldo</div>
+                          <div className={cn("wrap-anywhere tabular-nums text-xs font-semibold", areaRow.balance >= 0 ? "text-emerald-300" : "text-red-300")}>${areaRow.balance.toLocaleString('es-AR')}</div>
                         </div>
                       </div>
-                      <button
+                      {canManageSubcategoryBudget(areaRow.area) && <button
                         onClick={() => openAreaExpenseSubcategoryModal(areaRow.area)}
-                        disabled={!canManageSubcategoryBudget(areaRow.area)}
-                        className="px-1.5 py-1.5 text-[8px] sm:px-2 sm:text-[9px] font-black uppercase tracking-widest text-slate-800 bg-white border border-slate-200 rounded hover:bg-slate-100 transition-colors disabled:bg-slate-300 disabled:cursor-not-allowed"
-                        title="Crear subcategoria"
-                      >
-                        <span className="sm:hidden">Subcat.</span>
-                        <span className="hidden sm:inline">Subcategoria</span>
-                      </button>
-                      <button
+                        className="rounded-lg px-2 py-2 text-xs font-medium text-slate-200 hover:bg-white/10"
+                        title="Crear subcategoría">+ Subcategoría</button>}
+                      {canEditArea(areaRow.area) && <button
                         onClick={() => addAreaExpense(areaRow.area)}
-                        disabled={!canEditArea(areaRow.area)}
-                        className="p-1.5 text-slate-800 bg-white border border-slate-200 rounded hover:bg-slate-100 transition-colors disabled:bg-slate-300 disabled:cursor-not-allowed"
-                        title="Registrar gasto"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
+                        className="flex items-center gap-1 rounded-lg bg-white px-3 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100"
+                        title="Registrar gasto"><Plus size={15} /> Gasto</button>}
                     </div>
                   </div>
                     )}
                   </Droppable>
-                  {(!expenseGroupCollapsed(collapsedCategories[areaRow.area], areaExpenseSearchTerm) || structureDragKind === 'area-subcategory') && structureDragKind !== 'area-category' && (
+                  {(!expenseGroupCollapsed(collapsedCategories[areaRow.area], areaExpenseSearchTerm, areaFilter !== 'all') || structureDragKind === 'area-subcategory') && structureDragKind !== 'area-category' && (
                   <>
                   {isCompactAreas && (
                   <Droppable
                     droppableId={`area-subcategories|${encodeURIComponent(areaRow.area)}`}
                     type="area-subcategory"
-                    isDropDisabled={!canOrganizeArea(areaRow.area) || isSavingAreaStructure || Boolean(areaExpenseSearch.trim())}
+                    isDropDisabled={!canOrganizeArea(areaRow.area) || isSavingAreaStructure || areaFiltering}
                   >
                   {(subcategoryListProvided, subcategoryListSnapshot) => (
                   <div
@@ -6634,10 +6646,10 @@ export default function ProjectDetail() {
                   >
                     {areaRow.subcategoryGroups.map((subcategoryGroup, subcategoryIndex) => {
                       const subcategoryKey = `${areaRow.area}__${subcategoryGroup.subcategory}`;
-                      const isSubcategoryCollapsed = expenseGroupCollapsed(collapsedAreaSubcategories[subcategoryKey], areaExpenseSearchTerm);
+                      const isSubcategoryCollapsed = expenseGroupCollapsed(collapsedAreaSubcategories[subcategoryKey], areaExpenseSearchTerm, areaFilter !== 'all');
                       const hasNamedSubcategory = Boolean(subcategoryGroup.subcategory);
                       const hasSubcategoryBudget = subcategoryGroup.hasBudget;
-                      const subcategoryLabel = subcategoryGroup.subcategory || DEFAULT_AREA_EXPENSE_SUBCATEGORY_LABEL;
+                      const subcategoryLabel = subcategoryGroup.subcategory || 'General';
                       const canEditThisSubcategory = canEditAreaSubcategory(areaRow.area, subcategoryGroup.subcategory);
 
                       return (
@@ -6645,7 +6657,7 @@ export default function ProjectDetail() {
                           key={`mobile-${subcategoryKey}`}
                           draggableId={`area-subcategory|${encodeURIComponent(areaRow.area)}|${hasNamedSubcategory ? `named|${encodeURIComponent(subcategoryGroup.subcategory)}` : 'general'}`}
                           index={subcategoryIndex}
-                          isDragDisabled={!canOrganizeSubcategory(areaRow.area, subcategoryGroup.subcategory) || isSavingAreaStructure || Boolean(areaExpenseSearch.trim())}
+                          isDragDisabled={!canOrganizeSubcategory(areaRow.area, subcategoryGroup.subcategory) || isSavingAreaStructure || areaFiltering}
                         >
                         {(subcategoryProvided: any, subcategorySnapshot: any) => (
                         <div
@@ -6663,8 +6675,8 @@ export default function ProjectDetail() {
                             {canOrganizeSubcategory(areaRow.area, subcategoryGroup.subcategory) && (
                               <div
                                 {...subcategoryProvided.dragHandleProps}
-                                className={cn('cursor-grab rounded p-1 text-slate-600 hover:bg-slate-300', Boolean(areaExpenseSearch.trim()) && 'cursor-not-allowed opacity-40')}
-                                title={areaExpenseSearch.trim() ? 'Quitá la búsqueda para ordenar subcategorías' : `Mover subcategoría ${subcategoryLabel}`}
+                                className={cn('cursor-grab rounded p-1 text-slate-600 hover:bg-slate-300', areaFiltering && 'cursor-not-allowed opacity-40')}
+                                title={areaFiltering ? 'Quitá los filtros para ordenar subcategorías' : `Mover subcategoría ${subcategoryLabel}`}
                                 aria-label={`Mover subcategoría ${subcategoryLabel}`}
                               >
                                 <GripVertical className="h-4 w-4" />
@@ -6676,8 +6688,8 @@ export default function ProjectDetail() {
                                 ...current,
                                 [subcategoryKey]: !current[subcategoryKey],
                               }))}
-                              disabled={Boolean(areaExpenseSearchTerm)} aria-expanded={!isSubcategoryCollapsed}
-                              title={areaExpenseSearchTerm ? 'Resultados desplegados durante la búsqueda' : isSubcategoryCollapsed ? 'Expandir subcategoría' : 'Colapsar subcategoría'}
+                              disabled={areaFiltering} aria-expanded={!isSubcategoryCollapsed}
+                              title={areaFiltering ? 'Resultados desplegados al filtrar' : isSubcategoryCollapsed ? 'Expandir subcategoría' : 'Colapsar subcategoría'}
                               className="flex min-w-0 flex-1 flex-col gap-1.5 text-left"
                             >
                               <span className="min-w-0 pr-1">
@@ -6692,11 +6704,11 @@ export default function ProjectDetail() {
                               <span className="grid w-full grid-cols-3 gap-1">
                                  <span className="rounded bg-white/70 px-1.5 py-1">
                                    <span className="block text-[7px] font-black uppercase tracking-widest text-slate-500">Presu</span>
-                                   <span className="block truncate font-mono text-[9px] font-black text-slate-800">${subcategoryGroup.budget.toLocaleString()}</span>
+                                   <span className="block truncate font-mono text-[9px] font-black text-slate-800">${subcategoryGroup.budget.toLocaleString('es-AR')}</span>
                                 </span>
                                  <span className="rounded bg-white/70 px-1.5 py-1">
                                    <span className="block text-[7px] font-black uppercase tracking-widest text-slate-500">Real</span>
-                                   <span className="block truncate font-mono text-[9px] font-black text-emerald-700">${subcategoryGroup.subtotal.toLocaleString()}</span>
+                                   <span className="block truncate font-mono text-[9px] font-black text-emerald-700">${subcategoryGroup.subtotal.toLocaleString('es-AR')}</span>
                                 </span>
                                  <span className="rounded bg-white/70 px-1.5 py-1">
                                    <span className="block text-[7px] font-black uppercase tracking-widest text-slate-500">Saldo</span>
@@ -6705,7 +6717,7 @@ export default function ProjectDetail() {
                                     subcategoryGroup.balance < 0
                                        ? "text-red-600"
                                        : "text-slate-800"
-                                  )}>${subcategoryGroup.balance.toLocaleString()}</span>
+                                  )}>${subcategoryGroup.balance.toLocaleString('es-AR')}</span>
                                 </span>
                               </span>
                               )}
@@ -6718,7 +6730,7 @@ export default function ProjectDetail() {
                                 )}
                                 title="Total gastado"
                               >
-                                ${subcategoryGroup.subtotal.toLocaleString()}
+                                ${subcategoryGroup.subtotal.toLocaleString('es-AR')}
                               </div>
                             )}
                             {canOrganizeSubcategory(areaRow.area, subcategoryGroup.subcategory) && (
@@ -6750,7 +6762,7 @@ export default function ProjectDetail() {
                           {!isSubcategoryCollapsed && structureDragKind !== 'area-subcategory' && (
                             <div className="space-y-2 bg-slate-100/80 p-2">
                               {subcategoryGroup.expenses.map((item) => (
-                                <div key={`mobile-${item.id}`} className={cn("rounded-lg border border-slate-300 bg-white p-2 shadow-sm", expenseNeedsProviderRegistration(item, providers, registrationEvidence) && "!border-amber-200 !bg-amber-50/60")}>
+                                <div key={`mobile-${item.id}`} className={cn("expense-card rounded-xl border border-slate-200 bg-white p-3", expenseNeedsProviderRegistration(item, providers, registrationEvidence) && "!border-amber-200 !bg-amber-50/60")}>
                                   <div className="flex items-start justify-between gap-1.5">
                                     <div className="min-w-0 flex-1">
                                       <BudgetRowCell
@@ -6781,44 +6793,36 @@ export default function ProjectDetail() {
                                       readOnlyReason={areaExpenseDetailsBlock(item, true)} onUpdate={saveAreaExpenseDetails} />
                                   </div>
 
-                                  <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                                    <div className="w-[78px] rounded border border-slate-100 bg-slate-50 px-1 py-0.5 [&_button]:h-7 [&_button]:px-1 [&_button]:py-0 [&_button]:text-[8px]">
+                                  <InvoiceNotice item={item} />
+                                  <div className="expense-actions">
+                                    <div className="expense-date">
                                       {renderPaymentScheduleCell(item, 'areaExpenses', !canEditPaymentDateForItem(item, 'areaExpenses'))}
                                     </div>
                                     {renderMobileExpenseDocuments(item, 'areaExpenses')}
-                                    {renderInvoiceMove(item)}
-
-                                    <button
-                                      type="button"
-                                      disabled={!canViewPaymentForItem(item, 'areaExpenses')}
-                                      onClick={() => openPaymentModal(item, 'areaExpenses')}
-                                      className={cn('ml-auto inline-flex h-8 items-center gap-1 rounded border px-2 text-[9px] font-black uppercase tracking-widest', getPaymentTotal(item) > 0 || item.paid ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-900 bg-slate-900 text-white disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400')}
-                                    >
-                                      <Wallet className="h-3 w-3" />
-                                      {item.paid || (Number(item.total) > 0 && getPaymentTotal(item) >= Number(item.total)) ? 'Pagado' : 'Pagos'}
-                                    </button>
+                                    <ExpensePayment item={item} disabled={!canViewPaymentForItem(item, 'areaExpenses')} onClick={() => openPaymentModal(item, 'areaExpenses')} />
                                     {canDeleteAreaExpense(item) && (
                                       <button
                                         type="button"
                                         onClick={() => deleteAreaExpense(item.id)}
                                         className="inline-flex h-7 w-7 items-center justify-center rounded border border-red-100 bg-red-50 text-red-600"
-                                        title="Eliminar gasto"
+                                        aria-label="Eliminar gasto" title="Eliminar gasto"
                                       >
                                         <Trash2 className="h-3.5 w-3.5" />
                                       </button>
                                     )}
                                   </div>
+                                  {renderInvoiceMove(item)}
                                 </div>
                               ))}
                               {canEditThisSubcategory && (
                                 <button
                                   type="button"
                                   onClick={() => addAreaExpense(areaRow.area, subcategoryGroup.subcategory)}
-                                  className="flex h-8 w-full items-center justify-center gap-1.5 rounded border border-dashed border-slate-200 bg-white text-[9px] font-black uppercase tracking-widest text-slate-300 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-600"
+                                  className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
                                   title="Agregar nuevo gasto"
                                 >
                                   <Plus className="h-3 w-3" />
-                                  Nuevo Gasto
+                                  Nuevo gasto
                                 </button>
                               )}
                             </div>
@@ -6835,24 +6839,24 @@ export default function ProjectDetail() {
                   )}
 
                   {!isCompactAreas && (
-                  <div className="overflow-x-auto">
-                    <div className="grid min-w-[1360px] grid-cols-[minmax(160px,1.45fr)_minmax(180px,1.6fr)_144px_100px_48px_92px_96px_104px_112px_78px] items-center gap-2 whitespace-nowrap border-b border-slate-200 bg-slate-50 px-6 py-1.5 leading-3">
-                      <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Proveedor / Concepto</div>
-                      <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Descripcion Detallada</div>
+                  <div className="expense-table overflow-x-auto">
+                    <div className="expense-heading grid min-w-[1016px] expense-grid items-center gap-2 whitespace-nowrap border-b border-slate-200 bg-slate-50 px-6 py-1.5 leading-3">
+                      <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Proveedor</div>
+                      <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Descripción</div>
                       <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 text-center">Factura</div>
                       <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 text-center">P. Unitario</div>
                       <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 text-center">Cant.</div>
                       <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 text-right">Total</div>
-                      <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 text-center">Fecha Pago</div>
-                      <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 text-center">Rodaje a Pago</div>
-                      <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 text-center">Otros Docs</div>
-                      <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 text-center">Pagado</div>
+                      <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 text-center">Fecha de pago</div>
+                      <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 text-center">Plazo</div>
+                      <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 text-center">Otros</div>
+                      <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400 text-center">Pagos</div>
                     </div>
 
                     <Droppable
                       droppableId={`area-subcategories|${encodeURIComponent(areaRow.area)}`}
                       type="area-subcategory"
-                      isDropDisabled={!canOrganizeArea(areaRow.area) || isSavingAreaStructure || Boolean(areaExpenseSearch.trim())}
+                      isDropDisabled={!canOrganizeArea(areaRow.area) || isSavingAreaStructure || areaFiltering}
                     >
                     {(subcategoryListProvided, subcategoryListSnapshot) => (
                     <div
@@ -6862,10 +6866,10 @@ export default function ProjectDetail() {
                     >
                       {areaRow.subcategoryGroups.map((subcategoryGroup, subcategoryIndex) => {
                         const subcategoryKey = `${areaRow.area}__${subcategoryGroup.subcategory}`;
-                        const isSubcategoryCollapsed = expenseGroupCollapsed(collapsedAreaSubcategories[subcategoryKey], areaExpenseSearchTerm);
+                        const isSubcategoryCollapsed = expenseGroupCollapsed(collapsedAreaSubcategories[subcategoryKey], areaExpenseSearchTerm, areaFilter !== 'all');
                         const hasNamedSubcategory = Boolean(subcategoryGroup.subcategory);
                         const hasSubcategoryBudget = subcategoryGroup.hasBudget;
-                        const subcategoryLabel = subcategoryGroup.subcategory || DEFAULT_AREA_EXPENSE_SUBCATEGORY_LABEL;
+                        const subcategoryLabel = subcategoryGroup.subcategory || 'General';
                         const canEditThisSubcategory = canEditAreaSubcategory(areaRow.area, subcategoryGroup.subcategory);
 
                         return (
@@ -6873,7 +6877,7 @@ export default function ProjectDetail() {
                             key={subcategoryKey}
                             draggableId={`area-subcategory|${encodeURIComponent(areaRow.area)}|${hasNamedSubcategory ? `named|${encodeURIComponent(subcategoryGroup.subcategory)}` : 'general'}`}
                             index={subcategoryIndex}
-                            isDragDisabled={!canOrganizeSubcategory(areaRow.area, subcategoryGroup.subcategory) || isSavingAreaStructure || Boolean(areaExpenseSearch.trim())}
+                            isDragDisabled={!canOrganizeSubcategory(areaRow.area, subcategoryGroup.subcategory) || isSavingAreaStructure || areaFiltering}
                           >
                           {(subcategoryProvided: any, subcategorySnapshot: any) => (
                           <div
@@ -6892,8 +6896,8 @@ export default function ProjectDetail() {
                                 {canOrganizeSubcategory(areaRow.area, subcategoryGroup.subcategory) && (
                                   <div
                                     {...subcategoryProvided.dragHandleProps}
-                                    className={cn('cursor-grab rounded p-1 text-slate-600 hover:bg-slate-300', Boolean(areaExpenseSearch.trim()) && 'cursor-not-allowed opacity-40')}
-                                    title={areaExpenseSearch.trim() ? 'Quitá la búsqueda para ordenar subcategorías' : `Mover subcategoría ${subcategoryLabel}`}
+                                    className={cn('cursor-grab rounded p-1 text-slate-600 hover:bg-slate-300', areaFiltering && 'cursor-not-allowed opacity-40')}
+                                    title={areaFiltering ? 'Quitá los filtros para ordenar subcategorías' : `Mover subcategoría ${subcategoryLabel}`}
                                     aria-label={`Mover subcategoría ${subcategoryLabel}`}
                                   >
                                     <GripVertical className="h-4 w-4" />
@@ -6909,8 +6913,8 @@ export default function ProjectDetail() {
                                     "p-1 transition-colors",
                                      "text-slate-500 hover:text-slate-900"
                                   )}
-                                  disabled={Boolean(areaExpenseSearchTerm)} aria-expanded={!isSubcategoryCollapsed}
-                                  title={areaExpenseSearchTerm ? 'Resultados desplegados durante la búsqueda' : isSubcategoryCollapsed ? 'Expandir subcategoria' : 'Colapsar subcategoria'}
+                                  disabled={areaFiltering} aria-expanded={!isSubcategoryCollapsed}
+                                  title={areaFiltering ? 'Resultados desplegados al filtrar' : isSubcategoryCollapsed ? 'Expandir subcategoria' : 'Colapsar subcategoria'}
                                 >
                                   {isSubcategoryCollapsed || structureDragKind === 'area-subcategory' ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                                 </button>
@@ -6939,11 +6943,11 @@ export default function ProjectDetail() {
                                 <div className="grid grid-cols-3 gap-3 text-right">
                                   <div>
                                      <div className="text-[8px] font-black uppercase tracking-widest text-slate-500">Presu</div>
-                                     <div className="text-[10px] font-black font-mono text-slate-800">${subcategoryGroup.budget.toLocaleString()}</div>
+                                     <div className="text-[10px] font-black font-mono text-slate-800">${subcategoryGroup.budget.toLocaleString('es-AR')}</div>
                                   </div>
                                   <div>
                                      <div className="text-[8px] font-black uppercase tracking-widest text-slate-500">Real</div>
-                                     <div className="text-[10px] font-black font-mono text-emerald-700">${subcategoryGroup.subtotal.toLocaleString()}</div>
+                                     <div className="text-[10px] font-black font-mono text-emerald-700">${subcategoryGroup.subtotal.toLocaleString('es-AR')}</div>
                                   </div>
                                   <div>
                                     <div className="text-[8px] font-black uppercase tracking-widest text-slate-500">Saldo</div>
@@ -6952,7 +6956,7 @@ export default function ProjectDetail() {
                                       subcategoryGroup.balance < 0
                                          ? "text-red-600"
                                          : "text-slate-800"
-                                    )}>${subcategoryGroup.balance.toLocaleString()}</div>
+                                    )}>${subcategoryGroup.balance.toLocaleString('es-AR')}</div>
                                   </div>
                                 </div>
                               ) : (
@@ -6963,7 +6967,7 @@ export default function ProjectDetail() {
                                   )}
                                   title="Total gastado"
                                 >
-                                  ${subcategoryGroup.subtotal.toLocaleString()}
+                                  ${subcategoryGroup.subtotal.toLocaleString('es-AR')}
                                 </div>
                               )}
                               {canOrganizeSubcategory(areaRow.area, subcategoryGroup.subcategory) && (
@@ -7009,7 +7013,7 @@ export default function ProjectDetail() {
                       {subcategoryGroup.expenses.map((item, itemIndex) => {
                           const DraggableComponent = Draggable as any;
                           return (
-                          <DraggableComponent key={item.id} draggableId={item.id} index={itemIndex} isDragDisabled={!canEditAreaExpense(item) || isSavingAreaStructure}>
+                          <DraggableComponent key={item.id} draggableId={item.id} index={itemIndex} isDragDisabled={areaFiltering || !canEditAreaExpense(item) || isSavingAreaStructure}>
                             {(rowProvided: any, rowSnapshot: any) => (
                           <div
                             ref={rowProvided.innerRef}
@@ -7034,19 +7038,18 @@ export default function ProjectDetail() {
                               if (isFileDrag(event) && canUploadAreaFiles(item.area, item.subcategory)) handleInvoiceDrop(event, item);
                             }}
                             className={cn(
-                              "relative grid min-w-[1360px] grid-cols-[minmax(160px,1.45fr)_minmax(180px,1.6fr)_144px_100px_48px_92px_96px_104px_112px_78px] px-6 py-2 items-center gap-2 transition-colors group",
+                              "relative grid min-w-[1016px] expense-grid px-6 py-2 items-center gap-2 transition-colors group",
                               dragOverExpenseId === item.id
                                 ? "bg-emerald-50 ring-2 ring-inset ring-emerald-400"
                                 : expenseNeedsProviderRegistration(item, providers, registrationEvidence) ? "bg-amber-50 hover:bg-amber-100/70" : "bg-white hover:bg-slate-50",
                               rowSnapshot.isDragging && DRAGGING_EXPENSE_ROW_CLASS
                             )}
                           >
-                            {dragOverExpenseId === item.id && <InvoiceDropOverlay />}
                             <div>
                               <div className="flex items-start gap-2">
                                 <ExpenseDragHandle
                                   dragHandleProps={rowProvided.dragHandleProps}
-                                  disabled={!canEditAreaExpense(item) || isSavingAreaStructure}
+                                  disabled={areaFiltering || !canEditAreaExpense(item) || isSavingAreaStructure}
                                   className="pt-1"
                                 />
                                 <BudgetRowCell
@@ -7074,7 +7077,7 @@ export default function ProjectDetail() {
                                 readOnlyReason={areaExpenseDetailsBlock(item)}
                               />
                             </div>
-                            <div>{renderExpenseInvoiceCell(item, 'areaExpenses')}</div>
+                            <div>{renderExpenseInvoiceCell(item, 'areaExpenses')}<InvoiceNotice item={item} /></div>
                             <div>
                               <BudgetRowCell 
                                 item={item} 
@@ -7092,7 +7095,7 @@ export default function ProjectDetail() {
                               />
                             </div>
                             <div className="text-right font-bold text-slate-900 text-xs">
-                              ${item.total?.toLocaleString()}
+                              ${item.total?.toLocaleString('es-AR')}
                             </div>
                             <div>
                               {renderPaymentScheduleCell(item, 'areaExpenses', !canEditPaymentDateForItem(item, 'areaExpenses'))}
@@ -7114,12 +7117,13 @@ export default function ProjectDetail() {
                                    type="button"
                                    onClick={() => deleteAreaExpense(item.id)}
                                    className="p-1.5 rounded border border-red-100 bg-red-50 text-red-600 hover:bg-red-600 hover:text-white transition-all"
-                                   title="Eliminar gasto"
+                                   aria-label="Eliminar gasto" title="Eliminar gasto"
                                  >
                                    <Trash2 className="w-3.5 h-3.5" />
                                  </button>
                                )}
                             </div>
+                            {dragOverExpenseId === item.id && <InvoiceDropOverlay />}
                           </div>
                             )}
                           </DraggableComponent>
@@ -7130,12 +7134,12 @@ export default function ProjectDetail() {
                           <button
                             type="button"
                             onClick={() => addAreaExpense(areaRow.area, subcategoryGroup.subcategory)}
-                            className="grid h-6 min-w-[1360px] grid-cols-[minmax(160px,1.45fr)_minmax(180px,1.6fr)_144px_100px_48px_92px_96px_104px_112px_78px] items-center gap-2 border-b border-dashed border-slate-200 bg-white px-6 text-slate-300 transition-colors hover:bg-slate-50 hover:text-slate-600"
+                            className="flex min-h-10 w-full items-center justify-center border-t border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-950"
                             title="Agregar nuevo gasto"
                           >
-                            <span className="col-span-10 flex items-center justify-center gap-1.5 text-[9px] font-black uppercase tracking-widest">
+                            <span className="flex items-center justify-center gap-1.5 text-xs font-semibold">
                               <Plus className="h-3 w-3" />
-                              Nuevo Gasto
+                              Nuevo gasto
                             </span>
                           </button>
                         )}
@@ -7175,7 +7179,7 @@ export default function ProjectDetail() {
             )}
             {visibleCategories.length > 0 && selectedAreaDashboardRows.length === 0 && (
               <div className="bg-white border border-dashed border-slate-200 rounded-xl p-6 text-center text-[10px] font-bold uppercase tracking-widest text-slate-300">
-                {areaExpenseSearchTerm ? 'No hay gastos, categorías o subcategorías que coincidan con la búsqueda.' : 'Seleccioná una o más áreas para ver gastos y presupuesto'}
+                {areaFilter !== 'all' ? 'No hay gastos con este filtro. Elegí Todos para ver el resto.' : areaExpenseSearchTerm ? 'No hay gastos, categorías o subcategorías que coincidan con la búsqueda.' : 'Seleccioná una o más áreas para ver gastos y presupuesto'}
               </div>
             )}
           </div>

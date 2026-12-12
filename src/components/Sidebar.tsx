@@ -5,10 +5,11 @@ import {
   Users, 
   BarChart3, 
   Settings, 
-  Star, X
+  Star, X, Menu
 } from 'lucide-react';
+import { ProjectDialog } from '../pages/project-detail/ProjectDialog';
 import { useEffect, useState } from 'react';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useLocation } from 'react-router-dom';
 import { collection, getDocs } from 'firebase/firestore';
 import { readProjectSummaries } from '../lib/projectScopedData';
 import { cn } from '../lib/utils';
@@ -20,7 +21,7 @@ import { AccountMenu } from './AccountMenu';
 
 const menuItems = [
   { icon: Truck, label: 'Mi proveedor', path: '/mi-proveedor', adminOnly: false },
-  { icon: LayoutDashboard, label: 'Dashboard', path: '/', adminOnly: false },
+  { icon: LayoutDashboard, label: 'Inicio', path: '/', adminOnly: false },
   { icon: Clapperboard, label: 'Proyectos', path: '/proyectos', adminOnly: false },
   { icon: Users, label: 'Accesos de proveedores', path: '/portal-proveedores', adminOnly: true },
   { icon: Truck, label: 'Proveedores', path: '/proveedores', adminOnly: true, productionLead: true },
@@ -41,6 +42,9 @@ const EMPTY_PINNED_PROJECT_IDS: string[] = [];
 
 export default function Sidebar() {
   const { profile, user, setProjectPinned, pinningProjectId } = useAuth();
+  const [moreOpen, setMoreOpen] = useState(false);
+  const { pathname } = useLocation();
+  useEffect(() => setMoreOpen(false), [pathname]);
   const pinnedProjectIds: string[] = Array.isArray(profile?.pinnedProjectIds) ? profile.pinnedProjectIds : EMPTY_PINNED_PROJECT_IDS;
   const [pinnedProjects, setPinnedProjects] = useState<any[]>([]);
   const logoSrc = `${(import.meta as any).env.BASE_URL}gb-films-logo.png`;
@@ -50,6 +54,10 @@ export default function Sidebar() {
     || !item.adminOnly
     || (item.productionLead && providerDirectoryAccess(profile?.role))
   ));
+
+  const primary = ['/', '/proyectos', '/mi-proveedor'];
+  const secondary = filteredMenuItems.filter(item => !primary.includes(item.path));
+  const moreActive = secondary.some(item => pathname === item.path || pathname.startsWith(item.path + '/'));
 
   useEffect(() => {
     let active = true;
@@ -91,7 +99,7 @@ export default function Sidebar() {
             className="w-20 h-auto object-contain drop-shadow-[0_12px_28px_rgba(0,0,0,0.45)]"
           />
         </div>
-        <div className="text-[9px] font-bold text-slate-500 uppercase tracking-[0.22em] mb-3 px-2.5">Menú</div>
+        <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-[0.22em] mb-3 px-2.5">Menú</div>
 
         <nav className="space-y-1">
           {filteredMenuItems.map((item) => (
@@ -101,13 +109,13 @@ export default function Sidebar() {
               className={({ isActive }) => cn(
                 "flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold transition-all group",
                 isActive 
-                  ? "bg-gradient-to-r from-blue-600 to-indigo-700 text-white shadow-lg shadow-blue-950/40 ring-1 ring-white/10" 
+                  ? "bg-white text-slate-950"
                   : "text-slate-300 hover:text-white hover:bg-white/10"
               )}
             >
               {({ isActive }) => (
                 <>
-                  <item.icon className={cn("w-4 h-4", isActive ? "text-white" : "text-slate-500 group-hover:text-white")} />
+                  <item.icon className={cn("w-4 h-4", isActive ? "text-slate-900" : "text-slate-400 group-hover:text-white")} />
                   {item.label}
                 </>
               )}
@@ -117,7 +125,7 @@ export default function Sidebar() {
 
         {pinnedProjects.length > 0 && (
           <div className="mt-5 border-t border-white/10 pt-4">
-            <div className="text-[9px] font-bold text-slate-500 uppercase tracking-[0.22em] mb-2 px-2.5">Pineados</div>
+            <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-[0.22em] mb-2 px-2.5">Favoritos</div>
             <div className="space-y-1">
               {pinnedProjects.filter(project => pinnedProjectIds.includes(project.id)).map((project) => (
                 <div key={project.id} className="flex items-center gap-1">
@@ -150,28 +158,30 @@ export default function Sidebar() {
       <AccountMenu name={user?.displayName || profile?.displayName || 'GB FILMS'} email={user?.email || profile?.email || ''}
         role={roleLabels[profile?.role] || 'Colaborador'} photoURL={user?.photoURL || profile?.photoURL} onSignOut={() => { void auth.signOut(); }} />
     </aside>
-    <nav className="fixed inset-x-0 bottom-0 z-[500] flex items-center gap-1 border-t border-slate-200 bg-white/95 px-2 py-1.5 shadow-[0_-10px_30px_rgba(15,23,42,0.12)] backdrop-blur lg:hidden">
-      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-      {filteredMenuItems.filter((item) => item.path !== '/').map((item) => (
-        <NavLink
-          key={item.path}
-          to={item.path}
-          className={({ isActive }) => cn(
-            "flex min-w-[68px] flex-1 flex-col items-center justify-center gap-0.5 rounded-lg px-2 py-1.5 text-[9px] font-black uppercase tracking-tight transition-all",
-            isActive
-              ? "bg-slate-900 text-white shadow-sm"
-              : "text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-          )}
-        >
-          {({ isActive }) => (
-            <>
-              <item.icon className={cn("h-4 w-4", isActive ? "text-white" : "text-slate-400")} />
-              <span className="max-w-[64px] truncate">{item.label}</span>
-            </>
-          )}
-        </NavLink>
-      ))}
-      </div>
+    <nav aria-label="Navegación principal" className="fixed inset-x-0 bottom-0 z-[150] flex items-center border-t border-slate-200 bg-white px-1 pt-1 pb-[max(.25rem,env(safe-area-inset-bottom))] lg:hidden">
+      {primary.map(path => {
+        const item = filteredMenuItems.find(entry => entry.path === path);
+        if (!item) return null;
+        return <NavLink key={path} to={path} className={({ isActive }) => cn(
+          'flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl py-2 text-[11px] font-semibold',
+          isActive ? 'bg-slate-100 text-slate-950' : 'text-slate-600')}>
+          <item.icon size={19} aria-hidden="true" />
+          {path === '/mi-proveedor' ? 'Mi ficha' : item.label}
+        </NavLink>;
+      })}
+      {secondary.length > 0 && <button type="button" aria-haspopup="dialog" aria-expanded={moreOpen}
+        className={cn('flex min-w-0 flex-1 flex-col items-center gap-1 rounded-xl py-2 text-[11px] font-semibold',
+          moreActive ? 'bg-slate-100 text-slate-950' : 'text-slate-600')}
+        onClick={() => setMoreOpen(true)}><Menu size={19} aria-hidden="true" />Más</button>}
+      {moreOpen && <ProjectDialog title="Más opciones" onClose={() => setMoreOpen(false)}>
+        <div className="grid gap-1">
+          {secondary.map(item => <NavLink key={item.path} to={item.path} onClick={() => setMoreOpen(false)}
+            className={({ isActive }) => cn('flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium',
+              isActive ? 'bg-slate-900 text-white' : 'text-slate-800 hover:bg-slate-100')}>
+            <item.icon size={18} aria-hidden="true" />{item.label}
+          </NavLink>)}
+        </div>
+      </ProjectDialog>}
       <AccountMenu compact name={user?.displayName || profile?.displayName || 'GB FILMS'} email={user?.email || profile?.email || ''}
         role={roleLabels[profile?.role] || 'Colaborador'} photoURL={user?.photoURL || profile?.photoURL} onSignOut={() => { void auth.signOut(); }} />
     </nav>

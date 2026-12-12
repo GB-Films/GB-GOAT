@@ -1,7 +1,7 @@
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from 'react';
 import { Copy, Link2, Plus } from 'lucide-react';
 import { cn } from '../../lib/utils';
-import { isInternalBudgetEstimate } from '../../lib/internalBudgetEstimate';
+import { ExpensePayment } from './ExpenseView';
 import { expenseRegistrationState, type RegistrationEvidence } from '../../lib/providerRegistration';
 import { ProviderWorkAuthorization } from '../../components/ProviderWorkAuthorization';
 import { InvoiceContext } from '../../components/SharedExpenseInvoices';
@@ -50,6 +50,9 @@ export function BudgetRowCell({ item, collectionName, providers, onUpdate, type,
   const [savingProvider, setSavingProvider] = useState(false);
   const [providerSaveError, setProviderSaveError] = useState('');
   const [fieldDraft, setFieldDraft] = useState<string>();
+  const [unsaved, setUnsaved] = useState<string>();
+  const fieldInput = useRef<HTMLInputElement>(null);
+  const draftBase = useRef<string | undefined>(undefined);
   const [savingField, setSavingField] = useState(false);
   const [fieldError, setFieldError] = useState('');
   const query = providerSearch.trim();
@@ -215,7 +218,7 @@ export function BudgetRowCell({ item, collectionName, providers, onUpdate, type,
                 setShowProviderInfo((value) => !value);
               }}
               className={cn(
-                "min-w-0 font-bold uppercase truncate text-[10px] text-left",
+                "min-w-0 font-semibold text-xs text-left line-clamp-2 wrap-anywhere",
                 canShowProviderInfo && "hover:underline decoration-dotted cursor-pointer",
                 provisional ? "text-amber-950" : isInvalidProvider ? "text-red-500 underline decoration-dotted" : "text-slate-900",
                 !canShowProviderInfo && "cursor-default"
@@ -257,7 +260,7 @@ export function BudgetRowCell({ item, collectionName, providers, onUpdate, type,
                 {pendingProviderInvite ? 'Link pendiente' : 'Asignar Proveedor'}
               </button>
               {pendingProviderInvite && (
-                <span className="rounded-full border border-blue-100 bg-blue-50 px-1.5 py-0.5 text-[7px] font-black uppercase tracking-widest text-blue-700">
+                <span className="rounded-full border border-blue-100 bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
                   Alta enviada
                 </span>
               )}
@@ -406,12 +409,28 @@ export function BudgetRowCell({ item, collectionName, providers, onUpdate, type,
     const field = type === 'price' ? 'unitPrice' : type;
     const value = String(item[field] ?? '');
     const readOnly = Boolean(disabled || readOnlyReason);
+    const discard = () => {
+      setFieldDraft(undefined);
+      setUnsaved(undefined);
+      draftBase.current = undefined;
+      setFieldError('');
+    };
     const save = async (input: HTMLInputElement) => {
-      if (readOnly || savingField) return;
+      if (readOnly || savingField || fieldError) return;
+      const attempted = input.value;
+      const restoreSaved = (message: string) => {
+        discard();
+        setUnsaved(attempted);
+        setFieldError(message);
+      };
       const next = isDescription ? input.value : input.valueAsNumber;
-      if (input.value === value || String(next) === value) { setFieldDraft(undefined); return; }
+      if (input.value === value || String(next) === value) { discard(); return; }
+      if (draftBase.current !== undefined && draftBase.current !== value) {
+        restoreSaved('Este dato cambió. Valor actual: ' + (value || 'vacío') + '. Revisá tu edición.');
+        return;
+      }
       if (typeof next === 'number' && (!Number.isFinite(next) || next < 0)) {
-        setFieldDraft(undefined);
+        discard();
         setFieldError('Ingresá un número mayor o igual a cero.');
         return;
       }
@@ -420,60 +439,48 @@ export function BudgetRowCell({ item, collectionName, providers, onUpdate, type,
       setSavingField(true);
       try {
         await onUpdate(item.id, updates);
-        setFieldError('');
+        discard();
       } catch (error) {
-        setFieldError(error instanceof Error ? error.message : 'No se pudo guardar el cambio.');
+        restoreSaved(error instanceof Error ? error.message : 'No se pudo guardar el cambio.');
       } finally {
-        setFieldDraft(undefined);
         setSavingField(false);
       }
     };
     return <div title={readOnlyReason}>
       <div className={cn(type === 'price' && 'flex items-center gap-1 font-mono')}>
         {type === 'price' && <span className="text-[11px] font-bold text-slate-300">$</span>}
-        <input type={isDescription ? 'text' : 'number'} value={readOnly ? value : fieldDraft ?? value}
+        <input ref={fieldInput} type={isDescription ? 'text' : 'number'} value={readOnly ? value : fieldDraft ?? value}
           aria-label={isDescription ? 'Descripción del gasto' : type === 'price' ? 'Precio unitario' : 'Cantidad'}
           aria-invalid={Boolean(fieldError)} aria-busy={savingField} readOnly={readOnly || savingField}
           placeholder={isDescription ? 'Ej.: Alquiler de lentes, jornada de 12 hs' : undefined}
-          onChange={event => { setFieldDraft(event.currentTarget.value); setFieldError(''); }}
+          onChange={event => { if (fieldDraft === undefined || fieldError) draftBase.current = value; setUnsaved(undefined); setFieldDraft(event.currentTarget.value); setFieldError(''); }}
           onBlur={event => void save(event.currentTarget)}
-          onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); } }}
-          className={cn('w-full min-w-0 border-b border-transparent bg-transparent py-1 text-[11px] outline-none transition-all',
+          onKeyDown={event => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === 'Escape') { event.preventDefault(); discard(); }
+            if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); }
+          }}
+          className={cn('w-full min-w-0 rounded border border-transparent bg-transparent px-1 py-1.5 text-xs outline-none transition-colors',
             isDescription ? 'text-slate-600' : 'font-bold text-slate-800', type === 'quantity' && 'text-center',
-            readOnly ? 'cursor-default text-slate-500' : 'hover:border-slate-100 focus:border-black')}
+            readOnly ? 'cursor-default text-slate-500' : 'hover:border-slate-200 focus:border-blue-500 focus:bg-white focus:ring-2 focus:ring-blue-100')}
         />
       </div>
-      {fieldError && <p role="alert" className="mt-0.5 text-[10px] text-red-700">{fieldError}</p>}
+      {savingField && <span role="status" className="text-xs text-slate-600">Guardando…</span>}
+      {fieldError && !readOnly && <div role="alert" className="mt-1 text-xs text-red-700">
+        {fieldError}
+        {unsaved !== undefined && <button type="button" className="ml-1 font-semibold underline" onClick={() => {
+          draftBase.current = value;
+          setFieldDraft(unsaved);
+          setUnsaved(undefined);
+          setFieldError('');
+          fieldInput.current?.focus();
+        }}>Recuperar edición</button>}
+      </div>}
     </div>;
   }
 
   if (type === 'paid') {
-    if (isInternalBudgetEstimate(item)) return <span className="text-[10px] text-slate-500" title="Asignación interna presupuestada; no es una deuda ni un pago.">Estimación</span>;
-    const totalPaid = (item.paymentHistory || []).reduce((acc: number, p: any) => acc + p.amount, 0);
-    const isPartial = totalPaid > 0 && totalPaid < item.total;
-    const isFull = totalPaid >= item.total;
-
-    return (
-      <div className="flex items-center justify-center">
-        <button 
-          disabled={disabledPayment || disabled}
-          onClick={() => onManagePayment?.(item)}
-          className={cn(
-            "w-4 h-4 rounded-full border-2 transition-all flex items-center justify-center group/dot",
-            (disabledPayment || disabled) ? "bg-slate-100 border-slate-300 cursor-not-allowed" :
-            isFull ? "bg-emerald-500 border-emerald-600" :
-            isPartial ? "bg-yellow-400 border-yellow-500" :
-            "bg-rose-500 border-rose-600"
-          )}
-          title={(disabledPayment || disabled) ? "No tenés acceso a estos pagos" : isFull ? "Pago total · Ver pagos y comprobantes" : isPartial ? "Pago parcial · Ver pagos y comprobantes" : "Ver pagos"}
-        >
-          <div className={cn(
-            "w-1 h-1 rounded-full opacity-0 group-hover/dot:opacity-100 transition-all",
-            (disabledPayment || disabled) ? "bg-slate-400" : "bg-white"
-          )} />
-        </button>
-      </div>
-    );
+    return <ExpensePayment item={item} disabled={Boolean(disabledPayment || disabled)} onClick={() => onManagePayment?.(item)} />;
   }
 
   return null;

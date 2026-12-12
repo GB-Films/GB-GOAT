@@ -37,7 +37,7 @@ export default function Layout() {
   return (
     <div className="flex min-h-dvh bg-[#e9edf4]">
       <Sidebar />
-      <main className="min-w-0 flex-1 bg-[radial-gradient(circle_at_top_left,#ffffff_0,#f5f7fb_34%,#e9edf4_100%)] p-2 pb-20 sm:p-3 lg:p-4 lg:pb-4 overflow-auto">
+      <main className="min-w-0 flex-1 bg-[#f6f7fa] p-2 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:px-3 sm:pt-3 lg:p-4 lg:pb-4 overflow-auto">
         <Outlet />
       </main>
       {profile?.role !== 'portal' && !needsTeamOnboarding(profile) && <AssistantChat
