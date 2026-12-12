@@ -46,7 +46,6 @@ export function ProviderInvoiceUpload({ providerId, works, onUploaded }: { provi
   }
   return <div className="portal-panel space-y-3">
     <h3 className="font-semibold">Cargar factura</h3>
-    <p className="text-sm text-slate-500">Elegí el proyecto y trabajo. Podés adjuntar una factura si todavía no tiene una.</p>
     {!works.length && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Todavía no tenés trabajos asignados. Pedí a producción que vincule el gasto a tu ficha.</p>}
     <label className="block text-sm font-medium">Proyecto y trabajo
       <select className="mt-1 w-full rounded-lg border p-2" value={workKey} disabled={busy} onChange={e => { setWorkKey(e.target.value); setProblem(null); setNotice(''); attempt.current = crypto.randomUUID(); }}>
@@ -56,12 +55,16 @@ export function ProviderInvoiceUpload({ providerId, works, onUploaded }: { provi
     </label>
     {work && unavailable && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{unavailable}</p>}
     <label className="block text-sm font-medium">Archivo de la factura
-      <input ref={fileInput} className="mt-1 block w-full rounded-lg border p-2 text-sm" type="file" accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png" disabled={busy || !!unavailable}
+      <span className="relative mt-1 flex min-h-11 items-center gap-2 rounded-lg border border-slate-200 p-2 focus-within:ring-2 focus-within:ring-blue-600">
+        <span aria-hidden="true" className="shrink-0 rounded-lg bg-blue-50 px-2 py-2 text-blue-800">{file ? "Cambiar" : "Elegir archivo"}</span>
+        <span className="min-w-0 break-words text-xs text-slate-600" aria-live="polite">{file?.name || "PDF, JPG o PNG · hasta 2 MB"}</span>
+      <input ref={fileInput} aria-label="Archivo de la factura" className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed" type="file" accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png" disabled={busy || !!unavailable}
         onChange={e => { setProblem(null); setNotice(''); const next = e.target.files?.[0]; setFile(null); if (!next) return;
           try { invoiceFileType(next); setFile(next); attempt.current = crypto.randomUUID(); }
           catch (error) { e.target.value = ''; setProblem(portalInvoiceFailure(error)); } }} />
+      </span>
     </label>
-    <p className="text-xs text-slate-500">PDF, JPG o PNG · hasta 2 MB. Podés eliminar y volver a cargar tus propias facturas. Las de producción sólo se consultan.</p>
+    <p className="text-xs text-slate-500">Podés eliminar y volver a cargar tus propias facturas. Las de producción sólo se consultan.</p>
     {problem && <div role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900"><p>{problem.message}</p>
       {problem.verify && <button type="button" className="portal-button mt-2" disabled={busy} onClick={verify}>Verificar con Google</button>}
       {problem.refresh && <button type="button" className="portal-button mt-2" disabled={busy} onClick={() => void onUploaded()}>Actualizar facturas</button>}

@@ -4,7 +4,7 @@ import { handleProjectAttachmentLink, projectAttachmentHref } from '../lib/porta
 import '../components/portalSigning.css';
 import { canAccessGeneralCash } from '../lib/generalCashAccess';
 import { readProjectCashRecipients, watchProjectCashMovements, type ProjectCashRecipients } from '../lib/projectCashQueries';
-import { ProjectScopePermissions } from '../components/ProjectScopePermissions';
+import { ProjectPermissions } from './project-detail/ProjectPermissions';
 import React, { useState, useEffect, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { getFunctions, httpsCallable } from 'firebase/functions';
@@ -216,7 +216,7 @@ const statusColors: Record<string, string> = {
 
 const roleLabels: Record<Collaborator['role'], string> = {
   admin: 'Admin de proyecto',
-  jefe_produccion: 'Jefe de Produccion',
+  jefe_produccion: 'Jefe de Producción',
   jefe_area: 'Jefe de Área',
 };
 
@@ -5201,22 +5201,25 @@ export default function ProjectDetail() {
     }
   };
 
+  const reviewEnabledForInvite = project?.aiInvoiceReviewEnabled === true && activeAreas.includes(AI_INVOICE_REVIEW_AREA);
+  const defaultInviteAreas = newCollaboratorRole === 'jefe_area' && reviewEnabledForInvite
+    ? assignableAreaOptions.filter(area => area !== AI_INVOICE_REVIEW_AREA) : assignableAreaOptions;
+  const defaultArea = activeAreas.find(area => defaultInviteAreas.includes(area)) || defaultInviteAreas[0];
+  const inviteCategories = newCollaboratorRole === 'admin'
+    ? categories
+    : newCollaboratorCategories.length
+      ? newCollaboratorCategories
+      : defaultArea ? [defaultArea] : [];
+
   const addCollaborator = async (selectedUser: any) => {
     if (!id || !selectedUser?.email || !canManageProjectAccess || addingCollaborator) return;
     if (!isProjectAdmin && newCollaboratorRole === 'admin') return;
 
     const email = normalizeEmail(selectedUser.email);
-    const invoiceReviewEnabled = project?.aiInvoiceReviewEnabled === true && activeAreas.includes(AI_INVOICE_REVIEW_AREA);
-    const defaultsAreas = newCollaboratorRole === 'jefe_area' && invoiceReviewEnabled
-      ? assignableAreaOptions.filter(area => area !== AI_INVOICE_REVIEW_AREA) : assignableAreaOptions;
-    const selectedCategories = newCollaboratorRole === 'admin'
-      ? categories
-      : newCollaboratorCategories.length
-        ? newCollaboratorCategories
-        : [activeAreas.find((area) => defaultsAreas.includes(area)) || defaultsAreas[0]].filter(Boolean);
+    const selectedCategories = inviteCategories;
     if (!isProjectAdmin && selectedCategories.some((category) => !assignableAreaOptions.includes(category))) return;
     const defaults = getDefaultCollaboratorPermissions(newCollaboratorRole, assignableAreaOptions.length ? assignableAreaOptions : categories,
-      selectedCategories, invoiceReviewEnabled);
+      selectedCategories, reviewEnabledForInvite);
 
     const newCol: Collaborator = {
       uid: selectedUser.uid || selectedUser.id,
@@ -5281,7 +5284,7 @@ export default function ProjectDetail() {
 
     try {
       await updateDoc(doc(db, 'projects', id, 'collaborators', normalizeEmail(col.email)), updates);
-      setCollaborators(collaborators.map(c => normalizeEmail(c.email) === normalizeEmail(col.email) ? { ...c, ...updates, updatedAt: new Date() } : c));
+      setCollaborators(current => current.map(c => normalizeEmail(c.email) === normalizeEmail(col.email) ? { ...c, ...updates, updatedAt: new Date() } : c));
     } catch (error) {
       console.error('Error updating collaborator role:', error);
       alert('No se pudo actualizar el rol del colaborador.');
@@ -5306,7 +5309,7 @@ export default function ProjectDetail() {
     try {
       const payload = { ...updates, updatedAt: serverTimestamp() };
       await updateDoc(doc(db, 'projects', id, 'collaborators', normalizeEmail(col.email)), payload);
-      setCollaborators(collaborators.map(c => normalizeEmail(c.email) === normalizeEmail(col.email) ? { ...c, ...updates, updatedAt: new Date() } : c));
+      setCollaborators(current => current.map(c => normalizeEmail(c.email) === normalizeEmail(col.email) ? { ...c, ...updates, updatedAt: new Date() } : c));
     } catch (error) {
       console.error('Error updating collaborator permissions:', error);
       alert('No se pudieron actualizar los permisos.');
@@ -5326,7 +5329,7 @@ export default function ProjectDetail() {
         updatedAt: serverTimestamp(),
       });
       await batch.commit();
-      setCollaborators(collaborators.filter(c => normalizeEmail(c.email) !== email));
+      setCollaborators(current => current.filter(c => normalizeEmail(c.email) !== email));
       setProject({ ...project, collaboratorEmails: newEmails });
     } catch (error) {
       console.error('Error removing collaborator:', error);
@@ -7794,7 +7797,7 @@ export default function ProjectDetail() {
         )}
 
         {activeTab === 'administracion' && isGlobalAdmin && id && (
-          <ProjectAdministration projectId={id} projectName={project.name || 'Proyecto'} clientName={project.clientName} isAdmin={isGlobalAdmin} />
+          <ProjectAdministration key={id} projectId={id} projectName={project.name || 'Proyecto'} clientName={project.clientName} isAdmin={isGlobalAdmin} />
         )}
 
         {activeTab === 'documentos' && (
@@ -7811,127 +7814,18 @@ export default function ProjectDetail() {
               <header className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-base font-bold text-slate-900">Personas y permisos</h2>
                 {canManageProjectAccess && (
-                  <button type="button" onClick={() => setShowAddCollaborator(true)} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold text-white">
+                  <button type="button" onClick={() => setShowAddCollaborator(true)} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold text-white">
                     <UserPlus className="h-3.5 w-3.5" />Agregar persona
                   </button>
                 )}
               </header>
 
-              <div>
-                <div className="space-y-2">
-                  {visiblePermissionCollaborators.length === 0 ? (
-                    <div className="rounded-lg border border-dashed border-slate-200 py-5 text-center text-xs text-slate-500">
-                      No hay personas con permisos asignados para mostrar
-                    </div>
-                  ) : (
-                    visiblePermissionCollaborators.map(col => (
-                      <div key={col.email} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                        <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                          <div className="flex items-center gap-3 min-w-0">
-                            <PersonAvatar name={col.displayName || col.email} photo={col.photoURL} />
-                            <div className="min-w-0">
-                              <div className="text-xs font-bold truncate">{col.displayName || col.email}</div>
-                              <div className="text-[10px] text-slate-400 font-medium truncate">{col.email}</div>
-                              <div className="text-[9px] text-slate-400 font-bold uppercase mt-1">{roleLabels[col.role] || 'Jefe de Área'}</div>
-                            </div>
-                          </div>
-
-                          <div className="flex flex-wrap gap-2 items-center justify-end">
-                            {canManageProjectRoles && (
-                            <div className="flex gap-1 bg-white p-1 rounded border border-slate-200">
-                              {roleOptionsForCurrentUser.map((role) => (
-                                <button
-                                  key={role}
-                                  onClick={() => updateCollaboratorRole(col, role)}
-                                  className={cn(
-                                    "px-2 py-1 text-[8px] font-bold uppercase tracking-widest rounded transition-all",
-                                    col.role === role ? "bg-black text-white" : "text-slate-400 hover:text-black"
-                                  )}
-                                >
-                                  {role === 'jefe_area' ? 'Área' : role === 'jefe_produccion' ? 'Producción' : 'Admin'}
-                                </button>
-                              ))}
-                            </div>
-                            )}
-                            {canManageProjectRoles && (
-                            <button
-                              className="text-[10px] text-red-500 font-bold uppercase tracking-widest hover:underline"
-                              onClick={() => removeCollaborator(col)}
-                            >
-                              Eliminar
-                            </button>
-                            )}
-                          </div>
-                        </div>
-
-                        {col.role !== 'admin' ? (
-                          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-                            {canManageProjectRoles && (
-                            <div>
-                              <div className="mb-1.5 text-[9px] font-bold uppercase tracking-widest text-slate-500">Pestañas</div>
-                              <div className="flex flex-wrap gap-1.5">
-                                {tabs.filter(t => t.id !== 'permisos' && t.id !== 'resultado' && t.id !== 'administracion').map(tab => {
-                                  const enabled = safeArray(col.allowedTabs).includes(tab.id);
-                                  return (
-                                    <button
-                                      key={tab.id}
-                                      onClick={() => {
-                                        const next = enabled
-                                          ? safeArray(col.allowedTabs).filter(tabId => tabId !== tab.id)
-                                          : [...safeArray(col.allowedTabs), tab.id];
-                                        updateCollaboratorPermissions(col, { allowedTabs: next });
-                                      }}
-                                      className={cn(
-                                        "px-3 py-1.5 rounded text-[10px] font-bold uppercase transition-all tracking-tight",
-                                        enabled ? "bg-black text-white" : "bg-white border border-slate-200 text-slate-400 hover:border-black hover:text-black"
-                                      )}
-                                    >
-                                      {tab.label}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                            )}
-
-                            <fieldset className="contents" disabled={!isProjectAdmin && (!canAssignProjectAreas || !col.scopeEditable)}>
-                              <ProjectScopePermissions access={col} areas={isProjectAdmin ? categories : safeArray(userPermissions?.allowedCategories)}
-                                subcategories={assignableSubcategoryOptions} onChange={updates => void updateCollaboratorPermissions(col, updates)} />
-                            </fieldset>
-
-                            {canManageProjectRoles && (
-                            <div className="flex flex-wrap gap-1.5 lg:col-span-2">
-                              <button
-                                onClick={() => updateCollaboratorPermissions(col, { canEditBudgetAreas: !col.canEditBudgetAreas })}
-                                className={cn(
-                                  "px-3 py-2 rounded text-[10px] font-bold uppercase tracking-widest border transition-all",
-                                  col.canEditBudgetAreas ? "bg-blue-600 text-white border-blue-600" : "bg-white text-slate-400 border-slate-200 hover:border-blue-600 hover:text-blue-600"
-                                )}
-                              >
-                                {col.canEditBudgetAreas ? 'Puede editar áreas' : 'Solo lectura en áreas'}
-                              </button>
-                              <button
-                                onClick={() => updateCollaboratorPermissions(col, { canViewBudgetTotals: !col.canViewBudgetTotals })}
-                                className={cn(
-                                  "px-3 py-2 rounded text-[10px] font-bold uppercase tracking-widest border transition-all",
-                                  col.canViewBudgetTotals ? "bg-slate-900 text-white border-slate-900" : "bg-white text-slate-400 border-slate-200 hover:border-slate-900 hover:text-slate-900"
-                                )}
-                              >
-                                {col.canViewBudgetTotals ? 'Ve totales' : 'Totales restringidos'}
-                              </button>
-                            </div>
-                            )}
-                          </div>
-                        ) : (
-                          <div className="text-xs font-medium text-slate-600">
-                            Acceso completo al proyecto
-                          </div>
-                        )}
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
+              <ProjectPermissions people={visiblePermissionCollaborators} activeAreas={activeAreas}
+                areas={assignableAreaOptions} subcategories={assignableSubcategoryOptions}
+                tabs={tabs.filter(tab => !['permisos', 'resultado', 'administracion'].includes(tab.id))}
+                roles={roleOptionsForCurrentUser} labels={roleLabels}
+                manageRoles={canManageProjectRoles} canAssign={canAssignProjectAreas}
+                onRole={updateCollaboratorRole} onUpdate={updateCollaboratorPermissions} onRemove={removeCollaborator} />
             </div>
           </div>
         )}
@@ -7946,17 +7840,17 @@ export default function ProjectDetail() {
           <ProjectDialog title="Agregar persona al proyecto" onClose={() => { if (!addingCollaborator) setShowAddCollaborator(false); }}>
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 p-4 sm:p-6 bg-slate-50 border border-slate-100 rounded-2xl">
                 <div className="lg:col-span-5 space-y-4">
-                  <label className="block text-[10px] font-black uppercase tracking-widest text-slate-400">Buscar usuario logueado</label>
+                  <label htmlFor="collaborator-search" className="block text-sm font-semibold text-slate-800">Buscar una cuenta</label>
                   <div className="relative">
                     <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-300" />
                     <input
-                      value={newCollaboratorSearch}
+                      id="collaborator-search" value={newCollaboratorSearch}
                       onChange={(event) => {
                         setNewCollaboratorSearch(event.target.value);
                         setSelectedUserToAdd(null);
                       }}
-                      placeholder={isProjectAdmin ? 'Nombre o email...' : 'Correo de la cuenta registrada'}
-                      className="w-full pl-10 pr-4 py-3 bg-white border border-slate-200 rounded text-sm focus:border-black focus:outline-none transition-all"
+                      placeholder={isProjectAdmin ? 'Nombre o correo' : 'Correo de la cuenta registrada'}
+                      className="w-full pl-10 pr-4 py-3 bg-white border border-slate-200 rounded-lg text-base sm:text-sm focus:border-black focus:outline-none transition-all"
                     />
                   </div>
 
@@ -7972,6 +7866,7 @@ export default function ProjectDetail() {
                         <button
                           key={candidate.uid || candidate.id || candidateEmail}
                           type="button"
+                          aria-pressed={selected}
                           onClick={() => setSelectedUserToAdd(candidate)}
                           className={cn(
                             "w-full text-left px-4 py-3 transition-all flex items-center gap-3",
@@ -7980,8 +7875,8 @@ export default function ProjectDetail() {
                         >
                           <PersonAvatar name={candidate.displayName || candidate.email} photo={candidate.photoURL} />
                           <div className="min-w-0">
-                            <div className="text-xs font-bold truncate">{candidate.displayName || candidate.email}</div>
-                            <div className={cn("text-[10px] truncate", selected ? "text-white/60" : "text-slate-400")}>{candidate.email}</div>
+                            <div className="text-sm font-bold truncate">{candidate.displayName || candidate.email}</div>
+                            <div className={cn("text-xs [overflow-wrap:anywhere]", selected ? "text-white/80" : "text-slate-600")}>{candidate.email}</div>
                           </div>
                         </button>
                       );
@@ -7991,16 +7886,17 @@ export default function ProjectDetail() {
 
                 <div className="lg:col-span-7 space-y-4">
                   <div>
-                    <div className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-3">Rol dentro del proyecto</div>
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                    <div className="text-sm font-semibold text-slate-800 mb-2">Rol dentro del proyecto</div>
+                    <div className="flex flex-wrap gap-2">
                       {roleOptionsForCurrentUser.map((role) => (
                         <button
                           key={role}
                           type="button"
+                          aria-pressed={newCollaboratorRole === role}
                           onClick={() => setNewCollaboratorRole(role)}
                           className={cn(
-                            "px-3 py-2 rounded border text-[9px] font-bold uppercase tracking-widest transition-all",
-                            newCollaboratorRole === role ? "bg-black text-white border-black" : "bg-white border-slate-200 text-slate-400 hover:text-black hover:border-black"
+                            "min-h-11 px-3 py-2 rounded-lg border text-sm font-semibold",
+                            newCollaboratorRole === role ? "bg-blue-700 text-white border-blue-700" : "bg-white border-slate-200 text-slate-700 hover:border-blue-700"
                           )}
                         >
                           {roleLabels[role]}
@@ -8008,15 +7904,15 @@ export default function ProjectDetail() {
                       ))}
                     </div>
                     {newCollaboratorRole === 'admin' && (
-                      <p className="text-[10px] text-slate-500 mt-2">
-                        Admin de proyecto: puede gestionar este proyecto y sus permisos, pero no pasa a ser admin global de la app.
+                      <p className="text-xs text-slate-600 mt-2">
+                        Administra únicamente este proyecto y sus permisos.
                       </p>
                     )}
                   </div>
 
                   {newCollaboratorRole !== 'admin' && (
                     <div>
-                      <div className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-3">Áreas del presupuesto asignadas</div>
+                      <div className="text-sm font-semibold text-slate-800 mb-2">Áreas del presupuesto asignadas</div>
                       <div className="flex flex-wrap gap-2 max-h-36 overflow-y-auto pr-1">
                         {assignableAreaOptions.map((cat) => {
                           const selected = newCollaboratorCategories.includes(cat);
@@ -8024,10 +7920,11 @@ export default function ProjectDetail() {
                             <button
                               key={cat}
                               type="button"
+                              aria-pressed={selected}
                               onClick={() => setNewCollaboratorCategories(selected ? newCollaboratorCategories.filter(item => item !== cat) : [...newCollaboratorCategories, cat])}
                               className={cn(
-                                "px-3 py-1.5 rounded text-[10px] font-bold uppercase transition-all tracking-tight",
-                                selected ? "bg-emerald-500 text-white" : "bg-white border border-slate-200 text-slate-400 hover:border-emerald-500 hover:text-emerald-500"
+                                "min-h-11 px-3 rounded-lg text-sm font-medium",
+                                selected ? "bg-blue-700 text-white" : "bg-white border border-slate-200 text-slate-700 hover:border-blue-700"
                               )}
                             >
                               {cat}
@@ -8035,7 +7932,7 @@ export default function ProjectDetail() {
                           );
                         })}
                       </div>
-                      <p className="text-[10px] text-slate-400 mt-2">Si no elegís ninguna, se asigna la primera área activa/disponible.</p>
+                      <p className="text-xs text-slate-600 mt-2">{!newCollaboratorCategories.length && defaultArea && <>Si no elegís un área, se asignará <b>{defaultArea}</b>.</>}</p>
                     </div>
                   )}
 
@@ -8043,10 +7940,10 @@ export default function ProjectDetail() {
                     type="button"
                     disabled={!selectedUserToAdd || addingCollaborator}
                     onClick={() => selectedUserToAdd && addCollaborator(selectedUserToAdd)}
-                    className="w-full px-6 py-3 bg-black text-white rounded text-xs font-bold uppercase tracking-widest hover:bg-slate-800 transition-all flex items-center justify-center gap-2 disabled:bg-slate-300 disabled:cursor-not-allowed"
+                    className="w-full px-4 py-3 bg-slate-900 text-white rounded-lg text-sm font-bold hover:bg-slate-800 transition-all flex items-center justify-center gap-2 disabled:bg-slate-300 disabled:cursor-not-allowed"
                   >
                     <UserPlus className="w-4 h-4" />
-                    {addingCollaborator ? 'Agregando...' : 'Agregar al Proyecto'}
+                    {addingCollaborator ? 'Agregando...' : 'Agregar al proyecto'}
                   </button>
                 </div>
               </div>
