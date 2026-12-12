@@ -1,3 +1,4 @@
+import { PersonAvatar } from '../components/PersonAvatar';
 import { watchProjectRefresh } from '../lib/projectRefresh';
 import { handleProjectAttachmentLink, projectAttachmentHref } from '../lib/portalInvoiceLink';
 import '../components/portalSigning.css';
@@ -744,6 +745,16 @@ export default function ProjectDetail() {
   useEffect(() => {
     if (tabs.some(tab => tab.id === requestedTab)) setActiveTab(requestedTab);
   }, [id, user?.uid, requestedTab, setActiveTab]);
+  const projectNav = useRef<HTMLElement>(null);
+  React.useLayoutEffect(() => {
+    const bar = projectNav.current;
+    const selected = bar?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!bar || !selected) return;
+    const left = selected.offsetLeft - bar.scrollLeft;
+    if (left < 0 || left + selected.offsetWidth > bar.clientWidth) {
+      bar.scrollLeft = selected.offsetLeft - (bar.clientWidth - selected.offsetWidth) / 2;
+    }
+  }, [activeTab, loading, loadedProjectScope, projectLoadError, Boolean(project), visibleTabs.length]);
   const [selectedAreaTabs, setSelectedAreaTabs] = useProjectWorkingView<string[] | null>(user?.uid, id, 'areas.selection', null);
   
   // Data for specific tabs
@@ -5698,7 +5709,7 @@ export default function ProjectDetail() {
 
       </div>
 
-      <nav className="relative z-[120] mb-2 mt-2 flex gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white/95 px-2 py-1.5 text-xs font-semibold shadow-sm backdrop-blur scrollbar-hide sm:mb-4 sm:gap-1.5 sm:px-4 sm:py-2 sm:text-xs lg:sticky lg:top-0">
+      <nav ref={projectNav} aria-label="Secciones del proyecto" className="relative z-[120] mb-2 mt-2 flex gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white/95 px-2 py-1.5 text-xs font-semibold shadow-sm backdrop-blur scrollbar-hide sm:mb-4 sm:gap-1.5 sm:px-4 sm:py-2 sm:text-xs lg:sticky lg:top-0">
         {visibleTabs.map((tab) => (
           <button
             key={tab.id}
@@ -7817,11 +7828,7 @@ export default function ProjectDetail() {
                       <div key={col.email} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
                         <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                           <div className="flex items-center gap-3 min-w-0">
-                            <img
-                              src={col.photoURL || `https://ui-avatars.com/api/?name=${col.displayName || col.email || 'U'}&background=000&color=fff`}
-                              alt="Avatar"
-                              className="h-8 w-8 shrink-0 rounded-full border border-slate-200"
-                            />
+                            <PersonAvatar name={col.displayName || col.email} photo={col.photoURL} />
                             <div className="min-w-0">
                               <div className="text-xs font-bold truncate">{col.displayName || col.email}</div>
                               <div className="text-[10px] text-slate-400 font-medium truncate">{col.email}</div>
@@ -7931,11 +7938,6 @@ export default function ProjectDetail() {
 
 
         {!activeTab && <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">Este proyecto todavía no tiene pestañas habilitadas para tu cuenta.</div>}
-        {(activeTab && activeTab !== 'resumen' && activeTab !== 'presupuesto' && activeTab !== 'areas' && activeTab !== 'saldos' && activeTab !== 'administracion' && activeTab !== 'documentos' && activeTab !== 'resultado' && activeTab !== 'proveedores' && activeTab !== 'permisos') && (
-           <div className="py-32 text-center border border-dashed border-slate-200 rounded-2xl bg-white">
-              <span className="text-[10px] font-bold text-slate-300 uppercase tracking-widest animate-pulse">Integrando módulo {activeTab}...</span>
-           </div>
-        )}
       </motion.div>
       </ProjectDataBoundary>
 
@@ -7976,11 +7978,7 @@ export default function ProjectDetail() {
                             selected ? "bg-black text-white" : "hover:bg-slate-50 text-slate-700"
                           )}
                         >
-                          <img
-                            src={candidate.photoURL || `https://ui-avatars.com/api/?name=${candidate.displayName || candidate.email || 'U'}&background=000&color=fff`}
-                            alt="Avatar"
-                            className="w-8 h-8 rounded-full border border-white/30"
-                          />
+                          <PersonAvatar name={candidate.displayName || candidate.email} photo={candidate.photoURL} />
                           <div className="min-w-0">
                             <div className="text-xs font-bold truncate">{candidate.displayName || candidate.email}</div>
                             <div className={cn("text-[10px] truncate", selected ? "text-white/60" : "text-slate-400")}>{candidate.email}</div>

@@ -3,6 +3,7 @@
 @import "./pages/project-detail/expenseView.css";
 @import "./styles/projectDocuments.css";
 @import "./styles/providerPortal.css";
+@import "./styles/directories.css";
 
 @theme {
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;

@@ -1,0 +1,31 @@
+/* Preserve one set of controls per person at every width. */
+@media (width < 80rem) {
+  .provider-list, .provider-list tbody { display: block; }
+  .provider-list thead, .provider-list td:is(:nth-child(3), :nth-child(4), :nth-child(7), :nth-child(8)) { display: none; }
+  .provider-list tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: .25rem .5rem;
+    padding: .875rem;
+  }
+  .provider-list td { padding: 0; overflow-wrap: anywhere; }
+  .provider-list td:first-child { grid-area: 1 / 1; font-size: .625rem; }
+  .provider-list td:nth-child(2) { grid-area: 2 / 1; }
+  .provider-list td:nth-child(2) > div:first-of-type { display: none; }
+  .provider-list td:nth-child(5) { grid-area: 3 / 1; }
+  .provider-list td:nth-child(6) { grid-area: 4 / 1 / 5 / -1; color: #475569; }
+  .provider-list td:nth-child(6) div { display: inline-block; margin-right: .75rem; }
+  .provider-list .provider-actions { grid-area: 1 / 2 / 4 / 3; align-self: center; }
+  .provider-list .provider-actions button { min-height: 40px; min-width: 40px; border: 1px solid #e2e8f0; }
+  .provider-list .provider-actions svg { margin: auto; }
+}
+@media (width < 48rem) {
+  .people-list, .people-list tbody { display: block; }
+  .people-list thead { display: none; }
+  .people-list tr { display: grid; grid-template-columns: minmax(0, 1fr); padding: .875rem; gap: .375rem; }
+  .people-list td { padding: 0; overflow-wrap: anywhere; }
+  .people-list td:nth-child(3) { grid-row: 2; }
+  .people-list td:nth-child(3) div { font-size: .8rem; }
+  .people-list td:nth-child(2) > div { background: #f8fafc; border-radius: .5rem; padding-inline: .75rem; }
+  .people-list select { flex: 1; min-height: 40px; }
+}

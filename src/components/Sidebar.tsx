@@ -5,7 +5,7 @@ import {
   Users, 
   BarChart3, 
   Settings, 
-  Star, X, Menu
+  Star, X, Menu, Sparkles
 } from 'lucide-react';
 import { ProjectDialog } from '../pages/project-detail/ProjectDialog';
 import { useEffect, useState } from 'react';
@@ -40,7 +40,7 @@ const roleLabels: Record<string, string> = {
 };
 const EMPTY_PINNED_PROJECT_IDS: string[] = [];
 
-export default function Sidebar() {
+export default function Sidebar({ assistantOpen, onAssistant }: { assistantOpen?: boolean; onAssistant?: () => void }) {
   const { profile, user, setProjectPinned, pinningProjectId } = useAuth();
   const [moreOpen, setMoreOpen] = useState(false);
   const { pathname } = useLocation();
@@ -55,8 +55,8 @@ export default function Sidebar() {
     || (item.productionLead && providerDirectoryAccess(profile?.role))
   ));
 
-  const primary = ['/', '/proyectos', '/mi-proveedor'];
-  const secondary = filteredMenuItems.filter(item => !primary.includes(item.path));
+  const primary = ['/proyectos', '/mi-proveedor'];
+  const secondary = filteredMenuItems.filter(item => item.path !== '/' && !primary.includes(item.path));
   const moreActive = secondary.some(item => pathname === item.path || pathname.startsWith(item.path + '/'));
 
   useEffect(() => {
@@ -155,6 +155,10 @@ export default function Sidebar() {
         )}
       </div>
 
+      {onAssistant && <button type="button" aria-expanded={assistantOpen} onClick={onAssistant}
+        className="relative mx-4 mb-3 flex min-h-10 shrink-0 items-center gap-2.5 rounded-xl bg-white/10 px-3 text-xs font-semibold hover:bg-white/20">
+        <Sparkles size={16} className="text-emerald-300" /> Asistente
+      </button>}
       <AccountMenu name={user?.displayName || profile?.displayName || 'GB FILMS'} email={user?.email || profile?.email || ''}
         role={roleLabels[profile?.role] || 'Colaborador'} photoURL={user?.photoURL || profile?.photoURL} onSignOut={() => { void auth.signOut(); }} />
     </aside>
@@ -169,6 +173,11 @@ export default function Sidebar() {
           {path === '/mi-proveedor' ? 'Mi ficha' : item.label}
         </NavLink>;
       })}
+      {onAssistant && <button type="button" aria-expanded={assistantOpen} onClick={onAssistant}
+        className={cn('flex min-w-0 flex-1 flex-col items-center gap-1 rounded-xl py-2 text-[11px] font-semibold',
+          assistantOpen ? 'bg-slate-100 text-slate-950' : 'text-slate-600')}>
+        <Sparkles size={19} aria-hidden="true" />Asistente
+      </button>}
       {secondary.length > 0 && <button type="button" aria-haspopup="dialog" aria-expanded={moreOpen}
         className={cn('flex min-w-0 flex-1 flex-col items-center gap-1 rounded-xl py-2 text-[11px] font-semibold',
           moreActive ? 'bg-slate-100 text-slate-950' : 'text-slate-600')}

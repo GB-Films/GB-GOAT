@@ -184,7 +184,7 @@ export default function Clients() {
     <div className="max-w-full mx-auto space-y-6">
       <PageHeader
         eyebrow="GB GOAT / Comercial"
-        title="Cartera de empresas"
+        title="Clientes"
         actions={<>
           <button 
             onClick={downloadTemplate}
@@ -274,7 +274,7 @@ export default function Clients() {
       {/* New Client Modal */}
       <AnimatePresence>
         {showNewModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-[310] flex items-center justify-center p-2 sm:p-4">
             <motion.div 
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -286,7 +286,7 @@ export default function Clients() {
               initial={{ opacity: 0, scale: 0.98 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.98 }}
-              className="bg-white rounded-xl w-full max-w-md p-8 relative z-10 border border-slate-200 shadow-2xl shadow-slate-200/50"
+              className="bg-white rounded-xl w-full max-w-md max-h-[92dvh] overflow-auto p-4 sm:p-8 relative z-10 border border-slate-200 shadow-2xl shadow-slate-200/50"
             >
               <div className="flex justify-between items-center mb-8 border-l-4 border-black pl-4">
                 <h2 className="text-xs font-bold uppercase tracking-widest">Alta de Cliente</h2>

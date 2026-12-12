@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Outlet, Navigate, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import { AssistantChat } from './AssistantChat';
@@ -10,6 +11,8 @@ import { needsTeamOnboarding } from '../lib/teamOnboarding';
 export default function Layout() {
   const { user, profile, loading } = useAuth();
   const location = useLocation();
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const showAssistant = profile?.role !== 'portal' && !needsTeamOnboarding(profile);
 
   if (loading) {
     return (
@@ -36,11 +39,11 @@ export default function Layout() {
 
   return (
     <div className="flex min-h-dvh bg-[#e9edf4]">
-      <Sidebar />
+      <Sidebar assistantOpen={assistantOpen} onAssistant={showAssistant ? () => setAssistantOpen(value => !value) : undefined} />
       <main className="min-w-0 flex-1 bg-[#f6f7fa] p-2 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:px-3 sm:pt-3 lg:p-4 lg:pb-4 overflow-auto">
         <Outlet />
       </main>
-      {profile?.role !== 'portal' && !needsTeamOnboarding(profile) && <AssistantChat
+      {showAssistant && <AssistantChat open={assistantOpen} onClose={() => setAssistantOpen(false)}
         uid={user.uid}
         email={normalizeEmail(user.email || profile?.email || '')}
         globalRole={profile?.role || null}

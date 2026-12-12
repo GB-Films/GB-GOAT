@@ -340,7 +340,7 @@ export default function ProviderPortal() {
             key={t}
             type="button"
             aria-current={tab === t ? 'page' : undefined}
-            aria-label={pending ? `Documentos: ${pendingCount} pendientes de tu firma` : t}
+            aria-label={pending ? `Documentos: ${pendingCount} ${pendingCount === 1 ? 'pendiente' : 'pendientes'} de tu firma` : t}
             onClick={() => { setError(''); setTab(t); }}
             className={`flex min-h-10 min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-xs sm:min-h-11 sm:gap-2 sm:rounded-xl sm:py-2 sm:text-sm font-medium transition-colors sm:px-4 ${pending ? `bg-amber-100 text-amber-950 hover:bg-amber-200 ${tab === t ? 'ring-2 ring-inset ring-amber-400' : ''}` : tab === t ? 'bg-slate-900 text-white hover:bg-slate-800' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}`}
           >

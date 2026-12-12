@@ -1,8 +1,9 @@
+import { PersonAvatar } from '../components/PersonAvatar';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import type { FormEvent } from 'react';
 import { collection, getDocs, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { Users, Mail, Shield, ShieldCheck, MoreVertical, Lock, Link2, Copy, CheckCircle2, Search } from 'lucide-react';
+import { Users, Mail, Shield, ShieldCheck, Lock, Link2, Copy, CheckCircle2, Search } from 'lucide-react';
 import { useAuth, APP_OWNER_EMAIL } from '../context/AuthContext';
 import { roleSearchText } from '../lib/roles';
 import { normalizeEmail, normalizeSearchText } from '../lib/identity';
@@ -192,25 +193,24 @@ export default function Team() {
           </div>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-left">
+          <table className="people-list w-full text-left">
             <thead>
               <tr className="bg-slate-50/50 border-b border-slate-100">
                 <th className="px-6 py-4 text-xs font-bold uppercase tracking-wider text-slate-500">Usuario</th>
                 <th className="px-6 py-4 text-xs font-bold uppercase tracking-wider text-slate-500">Rol Global</th>
                 <th className="px-6 py-4 text-xs font-bold uppercase tracking-wider text-slate-500">Email</th>
-                <th className="px-6 py-4 text-xs font-bold uppercase tracking-wider text-slate-500 text-right">Acciones</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-50">
               {loading ? (
                 [1, 2, 3].map(i => (
                   <tr key={i} className="animate-pulse">
-                    <td colSpan={4} className="px-6 py-8 h-16 bg-slate-50/20" />
+                    <td colSpan={3} className="px-6 py-8 h-16 bg-slate-50/20" />
                   </tr>
                 ))
               ) : filteredUsers.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="px-6 py-12 text-center text-xs font-bold uppercase tracking-widest text-slate-300">
+                  <td colSpan={3} className="px-6 py-12 text-center text-xs font-bold uppercase tracking-widest text-slate-300">
                     No hay usuarios que coincidan con la busqueda
                   </td>
                 </tr>
@@ -224,14 +224,10 @@ export default function Team() {
                   <tr key={user.id} className="hover:bg-slate-50/30 transition-colors">
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-3">
-                        <img 
-                          src={user.photoURL || `https://ui-avatars.com/api/?name=${user.displayName || user.email}`} 
-                          alt="" 
-                          className="w-10 h-10 rounded-full border border-slate-200"
-                        />
+                        <PersonAvatar name={user.displayName || user.email} photo={user.photoURL} size={40} />
                         <div>
                           <p className="text-sm font-bold text-slate-900">{user.displayName || 'Sin nombre'}</p>
-                          <p className="text-xs text-slate-400">ID: {user.id.slice(0, 8)}</p>
+                          <p className="hidden text-xs text-slate-400 sm:block">ID: {user.id.slice(0, 8)}</p>
                         </div>
                       </div>
                     </td>
@@ -247,6 +243,7 @@ export default function Team() {
                           <Shield className="w-3.5 h-3.5 text-slate-400" />
                         )}
                         <select 
+                          aria-label={`Rol global de ${user.displayName || user.email}`}
                           value={role} 
                           onChange={(e) => handleRoleChange(user, e.target.value)}
                           disabled={!canEditRole}
@@ -268,11 +265,6 @@ export default function Team() {
                         <Mail className="w-3.5 h-3.5" />
                         {user.email}
                       </div>
-                    </td>
-                    <td className="px-6 py-4 text-right">
-                      <button className="p-2 hover:bg-slate-100 rounded-lg transition-colors">
-                        <MoreVertical className="w-4 h-4 text-slate-400" />
-                      </button>
                     </td>
                   </tr>
                 );
