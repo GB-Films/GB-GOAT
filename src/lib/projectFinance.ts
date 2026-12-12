@@ -86,10 +86,13 @@ export const calculateProjectResult = (project: any, budgetItems: any[], areaExp
     marginPercent,
   };
 };
+export function operatingBudget(project: any, committedBudget: number) {
+  const pendingUsdBudget = project?.controlTotalContractCurrency === 'USD' && Number(project?.budgetTotal) === 0;
+  return pendingUsdBudget || Number(project?.crmProjectImportVersion) > 0 ? Number(project?.budgetTotal) || 0 : Number(project?.budgetTotal) || committedBudget;
+}
 export const calculateProjectFinance = (project: any, budgetItems: any[], areaExpenses: any[]) => {
   const committedBudget = getAssignedBudgetTotal(project, budgetItems);
-  const pendingUsdBudget = project?.controlTotalContractCurrency === 'USD' && Number(project?.budgetTotal) === 0;
-  const budgetTotal = pendingUsdBudget || Number(project?.crmProjectImportVersion) > 0 ? Number(project?.budgetTotal) || 0 : Number(project?.budgetTotal) || committedBudget;
+  const budgetTotal = operatingBudget(project, committedBudget);
   const entries = getProjectExpenseEntries(project, budgetItems, areaExpenses);
   const spent = entries.reduce((total, entry) => total + getItemTotal(entry.item), 0);
   const paid = entries.reduce((total, entry) => total + getCompanyPaid(entry.item), 0);

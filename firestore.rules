@@ -1595,6 +1595,14 @@ service cloud.firestore {
       }
     }
 
+    // A single invalidation timestamp. No project content, enumeration or client writes.
+    match /projectViewSignals/{projectId} {
+      allow get: if isSignedIn() && request.auth.token.email_verified == true
+        && teamNotPending() && hasProjectAccess(projectId)
+        && (resource == null || resource.data.keys().hasOnly(['changedAt']) && resource.data.changedAt is timestamp);
+      allow list, write: if false;
+    }
+
     match /projects/{projectId} {
       allow list: if isAppAdmin() || (
         isSignedIn() && teamNotPending()

@@ -13,6 +13,21 @@ setGlobalOptions({ region: 'us-central1', maxInstances: 5, memory: '256MiB' });
 admin.initializeApp();
 
 const db = admin.firestore();
+const { processChange } = require('./projectChanges');
+exports.projectViewChanged = onDocumentWritten({
+  document: 'projects/{projectId}/{collectionName}/{itemId}', database: '(default)', retry: true,
+}, event => processChange({
+  db, bucket: admin.storage().bucket(), timestamp: () => admin.firestore.FieldValue.serverTimestamp(),
+  scope: event.params, before: event.data?.before.data(), after: event.data?.after.data(), eventTime: event.time,
+}));
+exports.projectHeaderChanged = onDocumentWritten({
+  document: 'projects/{projectId}', database: '(default)', retry: true,
+}, async event => {
+  const ref = db.doc('projectViewSignals/' + event.params.projectId);
+  if ((await db.doc('projects/' + event.params.projectId).get()).exists)
+    await ref.set({ changedAt: admin.firestore.FieldValue.serverTimestamp() });
+  else await ref.delete();
+});
 const invoiceStorage = {
   inspectFile: async path => {
     try {

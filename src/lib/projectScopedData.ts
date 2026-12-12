@@ -56,8 +56,8 @@ export async function readProjectSummaries() {
   return result.projects;
 }
 
-export async function readScopedProject(projectId: string, purpose?: 'resumen' | 'proveedores') {
-  return await providerFinanceRequest({ action: 'projectScopedSnapshot', projectId, purpose: purpose || '' }) as ScopedProjectSnapshot;
+export async function readScopedProject(projectId: string, purpose?: 'resumen' | 'proveedores', includeDocuments = true) {
+  return await providerFinanceRequest({ action: 'projectScopedSnapshot', projectId, purpose: purpose || '', includeDocuments }) as ScopedProjectSnapshot;
 }
 
 export async function readScopedProviders() {

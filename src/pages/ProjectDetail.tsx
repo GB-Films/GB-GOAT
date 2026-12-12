@@ -1,3 +1,4 @@
+import { watchProjectRefresh } from '../lib/projectRefresh';
 import { handleProjectAttachmentLink, projectAttachmentHref } from '../lib/portalInvoiceLink';
 import '../components/portalSigning.css';
 import { canAccessGeneralCash } from '../lib/generalCashAccess';
@@ -7,8 +8,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { doc, getDoc, getDocFromServer, collection, query, getDocs, getDocsFromServer, onSnapshot, addDoc, serverTimestamp, deleteDoc, updateDoc, setDoc, writeBatch, runTransaction, Timestamp, type Transaction } from 'firebase/firestore';
-import { deleteObject, ref, uploadBytes } from 'firebase/storage';
+import { doc, getDoc, getDocFromServer, collection, query, limit, getDocs, getDocsFromServer, onSnapshot, addDoc, serverTimestamp, deleteDoc, updateDoc, setDoc, writeBatch, runTransaction, Timestamp, type Transaction } from 'firebase/firestore';
+import { ref, uploadBytes } from 'firebase/storage';
 import { db, storage, auth } from '../lib/firebase';
 import { handleFirestoreError } from '../lib/firestoreUtils';
 import { useAuth } from '../context/AuthContext';
@@ -56,14 +57,14 @@ import { saveCategoryBudget, validateCategoryBudgetReplacement } from '../lib/ca
 import { MobileExpenseAmount } from './project-detail/MobileExpenseAmount';
 import { MobileExpenseDocuments } from './project-detail/MobileExpenseDocuments';
 import { ShootingDateInput } from './project-detail/ShootingDateInput';
-import { ProjectProvidersView } from './project-detail/ProjectProvidersView';
+
 import { ProjectDialog } from './project-detail/ProjectDialog';
 import { AreaOptions } from './project-detail/AreaOptions';
 import { ControlTotalSync } from './project-detail/ControlTotalSync';
 import { ProjectDataBoundary } from './project-detail/ProjectDataBoundary';
 import { projectLoadStatus, type ProjectLoadState } from '../lib/projectLoadState';
 import { CashBoxPicker } from './project-detail/CashBoxPicker';
-import { CashLedger } from './project-detail/CashLedger';
+
 import { CashMovementDialog } from './project-detail/CashMovementDialog';
 import { CashReceiptButton } from './project-detail/CashReceiptButton';
 import { cashLedgerPeople } from '../lib/cashLedgerPeople';
@@ -71,11 +72,11 @@ import { resolveCashBoxSelection } from '../lib/cashLedgerView';
 import { ProjectCommercialSummary } from './project-detail/ProjectCommercialSummary';
 import { ProjectSummaryMetrics } from './project-detail/ProjectSummaryMetrics';
 import { ProjectKeyContacts } from './project-detail/ProjectKeyContacts';
-import { ProjectSigning } from './project-detail/ProjectSigning';
-import { ProjectDocumentsView } from './project-detail/ProjectDocumentsView';
+
+
 import { ProjectDocumentUpload } from './project-detail/ProjectDocumentUpload';
 import { documentCategory, type DocumentCategory } from '../lib/projectDocumentCatalog';
-import { ProjectAdministration } from './project-detail/ProjectAdministration';
+
 import { readAuthorizedProject, readProjectCommercial } from '../lib/projectCommercial';
 import { splitProjectCommercial } from '../lib/projectCommercialFields';
 import { DEFAULT_BUDGET_CATEGORIES, resolveBudgetCategories, categoryDeletionPlan } from '../lib/budgetCategories';
@@ -84,7 +85,7 @@ import { validateMaxUploadSize } from '../lib/uploadLimits';
 import { buildPaymentCalendarDays, formatDateKey, formatPeriodLabel, getOverdueLines, getTodayLines, getUnscheduledLines, sumDebt, type PaymentScheduleLine } from '../lib/paymentSchedule';
 import { BudgetRowCell } from './project-detail/BudgetRowCell';
 import { DRAGGING_EXPENSE_ROW_CLASS, ExpenseDragHandle } from './project-detail/ExpenseDragHandle';
-import { PaymentModal } from './project-detail/PaymentModal';
+
 import { ExpenseInvoiceCell, ExpenseReceiptsCell, InvoiceDropOverlay } from './project-detail/ExpenseFileCells';
 import { ExpenseFilters, ExpensePayment, InvoiceNotice, matchesExpenseFilter, type ExpenseFilter } from './project-detail/ExpenseView';
 import { SharedInvoiceRecordsProvider } from '../components/SharedExpenseInvoices';
@@ -136,6 +137,13 @@ import { applyAreaLocations, optimisticAreaExpenseMove, reconcileAreaExpenseSnap
 import { ExpenseGroupDropTarget } from './project-detail/ExpenseGroupDropTarget';
 import { areaExpenseGroupDroppableId, areaExpenseAreaDroppableId, parseAreaExpenseDroppableId } from '../lib/areaExpenseDropTargets';
 
+const showCatalogForTab = (tab: string) => ['areas', 'presupuesto', 'proveedores', 'saldos', 'documentos', 'cajas'].includes(tab);
+const ProjectSigning = React.lazy(() => import('./project-detail/ProjectSigning').then(m => ({ default: m.ProjectSigning })));
+const ProjectDocumentsView = React.lazy(() => import('./project-detail/ProjectDocumentsView').then(m => ({ default: m.ProjectDocumentsView })));
+const ProjectAdministration = React.lazy(() => import('./project-detail/ProjectAdministration').then(m => ({ default: m.ProjectAdministration })));
+const CashLedger = React.lazy(() => import('./project-detail/CashLedger').then(m => ({ default: m.CashLedger })));
+const PaymentModal = React.lazy(() => import('./project-detail/PaymentModal').then(m => ({ default: m.PaymentModal })));
+const ProjectProvidersView = React.lazy(() => import('./project-detail/ProjectProvidersView').then(m => ({ default: m.ProjectProvidersView })));
 const StructureDraggable = Draggable as any;
 
 const tabs = [
@@ -716,6 +724,7 @@ export default function ProjectDetail() {
   const loadScope = JSON.stringify([id, user?.uid, user?.email, profile?.role, reloadAttempt]);
   const [loadedProjectScope, setLoadedProjectScope] = useState('');
   const [projectLoadError, setProjectLoadError] = useState('');
+  const [documentLoad, setDocumentLoad] = useState<ProjectLoadState>({ scope: '', ready: false, error: '' });
   const [auxiliaryLoad, setAuxiliaryLoad] = useState<ProjectLoadState>({ scope: '', ready: false, error: '' });
   const [financialLoad, setFinancialLoad] = useState<ProjectLoadState>({ scope: '', ready: false, error: '' });
   const retryProjectLoad = () => setReloadAttempt(attempt => attempt + 1);
@@ -740,6 +749,11 @@ export default function ProjectDetail() {
   // Data for specific tabs
   const [budgetItems, setBudgetItems] = useState<BudgetItem[]>([]);
   const [areaExpenses, setAreaExpenses] = useState<AreaExpense[]>([]);
+  const [catalogLoaded, setCatalogLoaded] = useState('');
+  const [catalogRequested, setCatalogRequested] = useState('');
+  const needsDocuments = activeTab === 'documentos';
+  const needsCatalog = catalogRequested === loadScope || showCatalogForTab(activeTab);
+  useEffect(() => { if (showCatalogForTab(activeTab)) setCatalogRequested(loadScope); }, [activeTab, loadScope]);
   const [manualProjectDocuments, setManualProjectDocuments] = useState<any[]>([]);
   const [providers, setProviders] = useState<any[]>([]);
   const registrationEvidence = useProviderRegistrationEvidence(providers, loadScope, user?.uid);
@@ -861,6 +875,9 @@ export default function ProjectDetail() {
       setIsOwner(false);
       setIsProjectAdmin(false);
       setUserPermissions(null);
+      setProviders([]); setCollaborators([]); setManualProjectDocuments([]);
+      setDocumentLoad({ scope: loadScope, ready: false, error: '' });
+      setPaymentModalOpen(false); setSelectedItemForPayment(null); setShowExportModal(false);
       setFinancialLoad({ scope: loadScope, ready: false, error: '' });
       setAuxiliaryLoad({ scope: loadScope, ready: false, error: '' });
       try {
@@ -947,8 +964,12 @@ export default function ProjectDetail() {
       if (!permissionsReady) return;
       const own = permissions.find(col => normalizeEmail(col.email) === normalizeEmail(user.email));
       const owner = rootData?.createdBy === user.uid;
+      if (!owner && profile?.role !== 'admin' && own?.role !== 'admin') {
+        // Discard privileged data before rendering the newly scoped view.
+        setReloadAttempt(attempt => attempt + 1);
+        return;
+      }
       setUserPermissions(own || null); setIsOwner(owner);
-      setIsProjectAdmin(owner || profile?.role === 'admin' || own?.role === 'admin');
     };
     const failed = (error: unknown) => {
       if (cancelled) return;
@@ -987,7 +1008,7 @@ export default function ProjectDetail() {
       if (refreshing || stopped) return;
       refreshing = true;
       try {
-        const [data, cash] = await Promise.all([readScopedProject(id), readScopedCash(id)]);
+        const [data, cash] = await Promise.all([readScopedProject(id, undefined, needsDocuments), readScopedCash(id)]);
         if (stopped) return;
         if (data.admin) { setReloadAttempt(attempt => attempt + 1); return; }
         const permissions = data.permissions;
@@ -996,6 +1017,7 @@ export default function ProjectDetail() {
         setProject(data.project); setLocationDraft(current => current || data.project.location || '');
         setActiveAreas(safeArray(data.project.activeAreas)); setCategories(safeArray(data.project.categories));
         setBudgetItems(data.budgetItems); setAreaExpenses(current => reconcileAreaExpenseSnapshot(current, data.areaExpenses));
+        if (needsDocuments) setDocumentLoad({ scope: loadScope, ready: true, error: '' });
         setProviders(data.providers); setManualProjectDocuments(data.documents); setCollaborators(data.collaborators); setCashMovements(cash);
         setAuxiliaryLoad({ scope: loadScope, ready: true, error: '' });
         setFinancialLoad({ scope: loadScope, ready: true, error: '' });
@@ -1007,16 +1029,28 @@ export default function ProjectDetail() {
         }
       } finally { refreshing = false; }
     };
-    void refresh();
-    const refreshVisible = () => { if (!document.hidden) void refresh(); };
-    const timer = window.setInterval(refreshVisible, 12_000);
-    window.addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', refreshVisible);
-    const own = onSnapshot(doc(db, 'projects', id, 'collaborators', normalizeEmail(user.email)), refresh, () => {});
-    return () => { stopped = true; window.clearInterval(timer); window.removeEventListener('focus', refresh);
-      document.removeEventListener('visibilitychange', refreshVisible); own(); };
-  }, [loadScope, loadedProjectScope, loading, isProjectAdmin, projectLoadError]);
+    const stop = watchProjectRefresh(db, id, refresh, normalizeEmail(user.email));
+    return () => { stopped = true; stop(); };
+  }, [loadScope, loadedProjectScope, loading, isProjectAdmin, projectLoadError, needsDocuments]);
 
+  useEffect(() => {
+    if (!needsDocuments) {
+      setDocumentLoad({ scope: loadScope, ready: false, error: '' });
+      setManualProjectDocuments([]);
+      return;
+    }
+    if (!id || !isProjectAdmin || loadedProjectScope !== loadScope) return;
+    return onSnapshot(collection(db, 'projects', id, 'projectDocuments'), snapshot => {
+      setManualProjectDocuments(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
+      setDocumentLoad({ scope: loadScope, ready: true, error: '' });
+    }, () => {
+      setManualProjectDocuments([]);
+      setDocumentLoad({ scope: loadScope, ready: false, error: 'No se pudieron consultar los documentos.' });
+    });
+  }, [needsDocuments, loadScope, loadedProjectScope, isProjectAdmin]);
+
+  const contactsKey = needsCatalog ? '[]' : JSON.stringify([...new Set(PROJECT_KEY_PEOPLE.map(role => project?.keyPeople?.[role.id]?.providerId)
+    .filter((value): value is string => typeof value === 'string' && /^[\w-]{1,160}$/.test(value)))]);
   // Start auxiliary catalogs alongside the core request, never as a prerequisite
   // for opening the project header or the financial overview.
   useEffect(() => {
@@ -1024,10 +1058,12 @@ export default function ProjectDetail() {
     let cancelled = false;
     let stopProviders = () => {};
     let providerWatchFailed = false;
-    setAuxiliaryLoad({ scope: loadScope, ready: false, error: '' });
-    setProviders([]); setCollaborators([]); setManualProjectDocuments([]);
-    void Promise.all([
-      getDocs(collection(db, 'projects', id, 'projectDocuments')),
+    if (activeTab !== 'resumen') setAuxiliaryLoad({ scope: loadScope, ready: false, error: '' });
+    const contactIds: string[] = JSON.parse(contactsKey);
+    void (
+      !needsCatalog && canReadFullProviderCatalog ? Promise.all(contactIds.map(value => getDoc(doc(db, 'providers', value)))).then(rows => {
+        if (!cancelled) setProviders(rows.filter(row => row.exists()).map(row => ({ ...row.data(), id: row.id })));
+      }) :
       !isGlobalAdmin && profile?.role !== 'ayudante_admin' ? readScopedProviders().then(items => {
         if (!cancelled) setProviders(items);
       }) : new Promise<any>((resolve, reject) => {
@@ -1039,10 +1075,10 @@ export default function ProjectDetail() {
           if (!cancelled) setAuxiliaryLoad({ scope:loadScope,ready:false,error:'No se pudieron actualizar los proveedores. Volvé a intentar.' });
           reject(error);
         });
-      }),
-    ]).then(([dSnap]) => {
+      })
+    ).then(() => {
       if (cancelled || providerWatchFailed) return;
-      setManualProjectDocuments(dSnap.docs.map(d => ({ id: d.id, ...d.data() })));
+      if (needsCatalog) setCatalogLoaded(loadScope);
       setAuxiliaryLoad({ scope: loadScope, ready: true, error: '' });
     }).catch(error => {
       if (cancelled) return;
@@ -1050,7 +1086,7 @@ export default function ProjectDetail() {
       setAuxiliaryLoad({ scope: loadScope, ready: false, error: 'No se pudieron cargar equipo, proveedores o documentos. Los datos financieros no se modificaron.' });
     });
     return () => { cancelled = true; stopProviders(); };
-  }, [loadScope, loadedProjectScope, isProjectAdmin]);
+  }, [loadScope, loadedProjectScope, isProjectAdmin, needsCatalog, contactsKey, canReadFullProviderCatalog]);
 
   useEffect(() => {
     setClients([]);
@@ -2555,9 +2591,10 @@ export default function ProjectDetail() {
             ? 'project_admin'
             : 'area_editor';
 
-      await uploadBytes(storageRef, file, {
+      const uploaded = await uploadBytes(storageRef, file, {
         contentType,
         customMetadata: {
+          expenseLifecycle: 'exclusive-v1',
           projectId: id,
           expenseId: expense.id,
           collectionName,
@@ -2583,6 +2620,7 @@ export default function ProjectDetail() {
       const url = projectAttachmentLink(id, collectionName, expense.id, 'invoices', invoiceId);
       const invoice = {
         id: invoiceId,
+        storageGeneration: uploaded.metadata.generation,
         fileName,
         originalFileName: file.name,
         url,
@@ -2645,12 +2683,21 @@ export default function ProjectDetail() {
       await runTransaction(db, async (transaction) => {
         const expenseSnapshot = await transaction.get(expenseRef);
         if (!expenseSnapshot.exists()) throw new Error('La fila de gasto ya no existe.');
-        const history = expenseSnapshot.data().paymentHistory;
-        if (invoiceToRemove.path && Array.isArray(history) && history.some(payment => payment?.directInvoicePath === invoiceToRemove.path))
-          throw new Error('Esta factura respalda un pago registrado.');
+        const latest = expenseSnapshot.data();
         const invoiceKey = getInvoiceDocumentKey(invoiceToRemove);
-        remainingInvoices = getExpenseInvoices(expenseSnapshot.data())
-          .filter((invoice) => getInvoiceDocumentKey(invoice) !== invoiceKey);
+        const invoices = getExpenseInvoices(latest);
+        const current = invoices.find(file => getInvoiceDocumentKey(file) === invoiceKey);
+        const duplicate = Array.isArray(latest.invoices) && latest.invoices.filter((file: ExpenseInvoiceDocument) =>
+          getInvoiceDocumentKey(file) === invoiceKey).length > 1;
+        if (!invoiceKey || !current || duplicate || current.path !== invoiceToRemove.path ||
+          current.storageGeneration !== invoiceToRemove.storageGeneration ||
+          (latest.invoice && latest.invoices?.some((file: ExpenseInvoiceDocument) =>
+            getInvoiceDocumentKey(file) === getInvoiceDocumentKey(latest.invoice) && file.path !== latest.invoice.path)))
+          throw new Error('La factura cambió. Revisá la fila.');
+        const history = latest.paymentHistory;
+        if (current.path && Array.isArray(history) && history.some(payment => payment?.directInvoicePath === current.path))
+          throw new Error('Esta factura respalda un pago registrado.');
+        remainingInvoices = invoices.filter(invoice => getInvoiceDocumentKey(invoice) !== invoiceKey);
         transaction.update(expenseRef, {
           invoice: remainingInvoices[0] || null,
           invoices: remainingInvoices,
@@ -2659,9 +2706,6 @@ export default function ProjectDetail() {
         });
       });
 
-      if (invoiceToRemove.path) {
-        await deleteObject(ref(storage, invoiceToRemove.path)).catch(() => {});
-      }
 
       updateItemCollectionState(collectionName, expense.id, {
         invoice: remainingInvoices[0] || null,
@@ -2867,9 +2911,10 @@ export default function ProjectDetail() {
       const storageRef = ref(storage, path);
       const uploadedByRole = currentProjectRole;
 
-      await uploadBytes(storageRef, file, {
+      const uploaded = await uploadBytes(storageRef, file, {
         contentType: file.type,
         customMetadata: {
+          expenseLifecycle: 'exclusive-v1',
           projectId: id,
           expenseId: expense.id,
           itemId: expense.id,
@@ -2895,6 +2940,7 @@ export default function ProjectDetail() {
       const url = projectAttachmentLink(id, collectionName, expense.id, 'other', receiptId);
       const receipt = {
         id: receiptId,
+        storageGeneration: uploaded.metadata.generation,
         fileName,
         originalFileName: file.name,
         url,
@@ -2929,22 +2975,25 @@ export default function ProjectDetail() {
 
   const removeOtherReceiptFromExpense = async (expense: any, receipt: any, collectionName: PaymentCollection = 'areaExpenses') => {
     if (!id || !receipt || !canDeleteOtherReceipt(receipt)) return;
-    if (!confirm('Â¿Quitar este comprobante de la rendiciÃ³n?')) return;
+    if (!confirm('¿Quitar este comprobante de la rendición?')) return;
 
     const uploadKey = `other-${collectionName}-${expense.id}`;
     setUploadingInvoices(prev => ({ ...prev, [uploadKey]: true }));
 
     try {
-      const currentReceipts = Array.isArray(expense.otherReceipts) ? expense.otherReceipts : [];
-      const nextReceipts = currentReceipts.filter((item: any) => item.id !== receipt.id);
-      await updateDoc(doc(db, 'projects', id, collectionName, expense.id), {
-        otherReceipts: nextReceipts,
-        updatedAt: serverTimestamp(),
+      const row = doc(db, 'projects', id, collectionName, expense.id);
+      const nextReceipts = await runTransaction(db, async tx => {
+        const snapshot = await tx.get(row);
+        const stored = snapshot.data()?.otherReceipts;
+        const receipts: any[] = Array.isArray(stored) ? stored : [];
+        const matches = receipts.filter(file => receipt?.id && file?.id === receipt.id);
+        const current = matches.length === 1 ? matches[0] : null;
+        if (!snapshot.exists() || !current || current.path !== receipt.path || current.storageGeneration !== receipt.storageGeneration || !canDeleteOtherReceipt(current))
+          throw new Error('El comprobante cambió. Revisá la fila.');
+        const remaining = receipts.filter(file => file.id !== receipt.id);
+        tx.update(row, { otherReceipts: remaining, updatedAt: serverTimestamp() });
+        return remaining;
       });
-
-      if (receipt.path) {
-        await deleteObject(ref(storage, receipt.path)).catch(() => {});
-      }
 
       updateItemCollectionState(collectionName, expense.id, { otherReceipts: nextReceipts });
     } catch (error: any) {
@@ -3023,7 +3072,7 @@ export default function ProjectDetail() {
       if (isProjectAdmin) await setDoc(docRef, payload);
       else await providerFinanceRequest({ action: 'projectCreateDocument', projectId: id, itemId: docRef.id,
         document: { ...payload, createdAt: undefined, updatedAt: undefined } });
-      setManualProjectDocuments((current) => [{ id: docRef.id, ...payload, createdAt: new Date(), updatedAt: new Date() }, ...current]);
+      if (!isProjectAdmin) setManualProjectDocuments(current => [{ id: docRef.id, ...payload, createdAt: new Date(), updatedAt: new Date() }, ...current.filter(d => d.id !== docRef.id)]);
       setDocumentCategoryFilter(family);
       setDocumentSearch('');
       setShowDocumentUploadModal(false);
@@ -3235,7 +3284,8 @@ export default function ProjectDetail() {
         });
         if (movementRef) transaction.delete(movementRef);
         transaction.set(auditRef, {
-        action: 'payment_deleted',
+          action: 'payment_deleted',
+          ...(payment.receipt?.path ? { previousReceiptPath: payment.receipt.path } : {}),
         collectionName,
         itemId: currentItemId,
         itemLabel: latest.description || latest.providerName || '',
@@ -3252,10 +3302,6 @@ export default function ProjectDetail() {
         });
         return { payment, updatedHistory, isFullyPaid };
       });
-
-      if (result.payment.receipt?.path) {
-        deleteObject(ref(storage, result.payment.receipt.path)).catch(() => {});
-      }
 
       if (result.payment.cashMovementId) {
         setCashMovements((current) => current.filter((movement) => movement.id !== result.payment.cashMovementId));
@@ -5304,14 +5350,14 @@ export default function ProjectDetail() {
 
     setIsDeletingProject(true);
     try {
-      const financialCollections = ['budgetItems', 'areaExpenses', 'expenses', 'payments', 'invoices', 'activityLog'];
+      const financialCollections = ['budgetItems', 'areaExpenses', 'expenses', 'payments', 'invoices', 'activityLog', 'projectDocuments'];
       const cashCheck = await httpsCallable(getFunctions(), 'manageProviderFinance')({ action: 'checkCashLinks', projectId: id, checkAnyCash: true });
       if ((cashCheck.data as { hasLinkedCash: boolean }).hasLinkedCash) { alert('Este proyecto tiene movimientos de caja. No se puede borrar desde la aplicación.'); return; }
       const financialSnapshots = await Promise.all(financialCollections.map((name) => (
-        getDocsFromServer(collection(db, 'projects', id, name))
+        getDocsFromServer(query(collection(db, 'projects', id, name), limit(1)))
       )));
       if (financialSnapshots.some((snapshot) => !snapshot.empty)) {
-        alert('Este proyecto tiene registros financieros o de auditoría. No se puede borrar desde la aplicación.');
+        alert('Este proyecto tiene documentos, registros financieros o auditoría. Podés archivarlo para conservarlos.');
         return;
       }
       const administrationSnapshot = await getDocFromServer(doc(db, 'projectAdministration', id));
@@ -5322,18 +5368,7 @@ export default function ProjectDetail() {
         alert('Este proyecto tiene facturas o cobros de clientes registrados. No se puede borrar desde la aplicación.');
         return;
       }
-      const subcollections = [
-        'budgetItems',
-        'areaExpenses',
-        'expenses',
-        'milestones',
-        'teamMembers',
-        'payments',
-        'invoices',
-        'projectDocuments',
-        'activityLog',
-        'collaborators',
-      ];
+      const subcollections = ['milestones', 'teamMembers', 'collaborators'];
 
       for (const subcollection of subcollections) {
         const snap = await getDocs(collection(db, 'projects', id, subcollection));
@@ -5428,18 +5463,25 @@ export default function ProjectDetail() {
     </>
   );
 
+  const sharedItems = React.useMemo(() => [
+    ...budgetItems.map(item => ({ ...item, __invoiceCollectionName: 'budgetItems' })),
+    ...areaExpenses.map(item => ({ ...item, __invoiceCollectionName: 'areaExpenses' })),
+  ], [budgetItems, areaExpenses]);
   if (loading || loadedProjectScope !== loadScope || !project && !projectLoadError) return <div className="p-8 text-center text-slate-500 font-mono text-xs uppercase tracking-widest">Analizando proyecto...</div>;
   if (projectLoadError) return <div role="alert" className="p-8 text-center text-sm text-slate-600">
     <p>{projectLoadError}</p>
     <button type="button" onClick={retryProjectLoad} className="mt-3 rounded-lg border border-slate-300 px-4 py-2 font-bold">Volver a intentar</button>
   </div>;
   if (!project) return <div className="p-8 text-center text-slate-900 font-bold uppercase tracking-widest">Proyecto no encontrado</div>;
+  const catalogLoad = isProjectAdmin && needsCatalog && catalogLoaded !== loadScope
+    ? { ...auxiliaryLoad, ready: false } : auxiliaryLoad;
   const sectionLoad = activeTab === 'administracion'
     ? { scope: loadScope, ready: true, error: '' }
-    : projectLoadStatus(financialLoad, loadScope) !== 'ready' || activeTab === 'resumen' ? financialLoad : auxiliaryLoad;
+    : projectLoadStatus(financialLoad, loadScope) !== 'ready' || activeTab === 'resumen' ? financialLoad
+    : needsDocuments && projectLoadStatus(catalogLoad, loadScope) === 'ready' ? documentLoad : catalogLoad;
 
   return (
-    <SharedInvoiceRecordsProvider scopeKey={loadScope} projectId={id!} items={[...budgetItems.map(item => ({ ...item, __invoiceCollectionName: 'budgetItems' })), ...areaExpenses.map(item => ({ ...item, __invoiceCollectionName: 'areaExpenses' }))]} providers={providers}>
+    <SharedInvoiceRecordsProvider scopeKey={loadScope} projectId={id!} items={needsCatalog ? sharedItems : []} providers={providers}>
     <div className="mx-auto max-w-[1600px] text-[11px] sm:text-xs">
       <AnimatePresence>
         {expenseConfirmation && (
@@ -5640,7 +5682,7 @@ export default function ProjectDetail() {
                 </button>
               )}
               <button
-                onClick={() => setShowExportModal(true)}
+                onClick={() => { setCatalogRequested(loadScope); setShowExportModal(true); }}
                 aria-label="Exportar reportes del proyecto"
                 disabled={!hasExportOptions || projectLoadStatus(financialLoad, loadScope) !== 'ready' || projectLoadStatus(auxiliaryLoad, loadScope) !== 'ready'}
                 className="flex items-center gap-1.5 rounded-lg border border-slate-950 bg-slate-950 px-2.5 py-1.5 text-[10px] font-bold text-white shadow-lg shadow-slate-900/20 transition-all hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40 sm:px-3.5 sm:py-2 sm:text-[11px]"
@@ -5817,7 +5859,7 @@ export default function ProjectDetail() {
               </div>
 
               <ProjectDataBoundary state={auxiliaryLoad} scope={loadScope} onRetry={retryProjectLoad} label="Cargando contactos del proyecto…">
-                <ProjectKeyContacts people={projectKeyPeople} providers={providers} canEdit={isProjectAdmin} onAssign={updateProjectKeyPerson} />
+                <ProjectKeyContacts onSearch={() => setCatalogRequested(loadScope)} people={projectKeyPeople} providers={providers} canEdit={isProjectAdmin} onAssign={updateProjectKeyPerson} />
               </ProjectDataBoundary>
 
             </section>
@@ -6056,7 +6098,7 @@ export default function ProjectDetail() {
               {budgetFiltering && <span className="text-[10px] text-slate-500">{filteredBudgetItems.length} de {visibleBudgetItems.length} gastos · los totales del proyecto se conservan</span>}
             </div>
             {budgetFiltering && !filteredBudgetCategories.length && <p className="rounded-lg border border-slate-200 bg-white p-4 text-xs text-slate-500">No hay categorías o gastos que coincidan con la búsqueda.</p>}
-            <div className="space-y-3 md:hidden">
+            {isCompactAreas && <div className="space-y-3 md:hidden">
               {filteredBudgetCategories.map((area) => {
                 const areaItems = filteredBudgetItems
                   .filter((item) => item.area === area)
@@ -6127,9 +6169,9 @@ export default function ProjectDetail() {
                 <div className="text-[8px] font-bold uppercase tracking-widest text-slate-400">Total presupuesto del proyecto</div>
                 <div className="font-mono text-lg font-black">${getAssignedBudgetTotal(project, visibleBudgetItems, isProjectAdmin ? undefined : visibleCategories).toLocaleString()}</div>
               </div>
-            </div>
+            </div>}
 
-            <div className="hidden overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm md:block">
+            {!isCompactAreas && <div className="hidden overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm md:block">
               <div className="expense-table overflow-x-auto">
               <div className="min-w-[1016px]">
                 {/* Header Row */}
@@ -6389,7 +6431,7 @@ export default function ProjectDetail() {
                 </div>
               </div>
               </div>
-            </div>
+            </div>}
           </div>
         )}
 
@@ -8031,6 +8073,7 @@ export default function ProjectDetail() {
                 </button>
               </div>
 
+              <ProjectDataBoundary state={catalogLoad} scope={loadScope} onRetry={retryProjectLoad} label="Cargando proveedores para exportar…">
               <div className="p-4 space-y-3">
                 {canExportPayroll && (
                   <div className="border border-slate-200 rounded-xl p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
@@ -8109,6 +8152,7 @@ export default function ProjectDetail() {
                   </div>
                 )}
               </div>
+              </ProjectDataBoundary>
             </motion.div>
           </div>
         )}
@@ -8328,6 +8372,7 @@ export default function ProjectDetail() {
             </motion.div>
           </div>
         )}
+        {paymentModalOpen && <React.Suspense fallback={<div role="status" className="fixed inset-0 z-[300] grid place-items-center bg-white/80">Cargando pagos…</div>}>
         <PaymentModal
           projectId={id}
           item={selectedItemForPayment}
@@ -8356,6 +8401,7 @@ export default function ProjectDetail() {
           )))}
           onCashMovementDeleted={(movementId) => setCashMovements((current) => current.filter((movement) => movement.id !== movementId))}
         />
+        </React.Suspense>}
         {showDocumentUploadModal && canUploadProjectDocuments && <ProjectDocumentUpload initialCategory={documentCategoryFilter}
           providers={providers.map(provider => ({ id: provider.id, label: providerDisplayName(provider) }))} areas={uploadDocumentAreas} allowGeneral={isProjectAdmin}
           busy={isUploadingProjectDocument} onClose={() => setShowDocumentUploadModal(false)} onSubmit={uploadProjectDocument} />}

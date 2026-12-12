@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { SearchableSelect } from '../../components/SearchableSelect';
 import { providerDisplayName } from '../../lib/providerConstants';
 
-export function ProjectKeyContacts({ people, providers, canEdit, onAssign }: {
+export function ProjectKeyContacts({ people, providers, canEdit, onAssign, onSearch }: {
+  onSearch?: () => void;
   people: Array<{ id: string; label: string; provider: any }>;
   providers: any[]; canEdit: boolean; onAssign: (roleId: string, providerId: string) => Promise<void>;
 }) {
@@ -18,7 +19,7 @@ export function ProjectKeyContacts({ people, providers, canEdit, onAssign }: {
   const options = providers.map(provider => ({ value: provider.id, label: providerDisplayName(provider),
     searchText: [provider.email, provider.adminEmail, provider.phone, provider.dni, provider.cuit].filter(Boolean).join(' '),
   })).sort((a, b) => a.label.localeCompare(b.label, 'es'));
-  return <section aria-label="Contactos clave" className="rounded-xl border border-slate-200 bg-white shadow-sm">
+  return <section onFocusCapture={event => { if (canEdit && event.target instanceof HTMLInputElement) onSearch?.(); }} aria-label="Contactos clave" className="rounded-xl border border-slate-200 bg-white shadow-sm">
     <h3 className="border-b border-slate-100 px-3 py-3 text-sm font-bold">Contactos clave</h3>
     {canEdit && error && <p role="alert" className="px-3 pt-2 text-xs text-red-600">{error}</p>}
     <div className="divide-y divide-slate-100">{people.map(({ id, label, provider }) => <div key={id} className="space-y-2 p-3">

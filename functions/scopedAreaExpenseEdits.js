@@ -90,7 +90,10 @@ async function uploadedAttachment(inspectUpload, scope, expense, actor, input, k
     || (kind === 'invoice' && (custom.area !== expense.area || custom.areaFolder !== parts[3]))
     || (kind !== 'invoice' && custom.paymentId !== (kind === 'payment' ? fileId : ''))
     || !mimeTypes.includes(contentType) || !Number.isSafeInteger(size) || size < 1 || size > 2 * 1024 * 1024) deny();
-  return { id: fileId, path, url: fileMarker(scope, kind === 'invoice' ? 'invoices' : kind, fileId), fileName: parts[5],
+  return { id: fileId, path,
+    ...(kind !== 'payment' && custom.expenseLifecycle === 'exclusive-v1' && metadata.generation
+      ? { storageGeneration: String(metadata.generation) } : {}),
+    url: fileMarker(scope, kind === 'invoice' ? 'invoices' : kind, fileId), fileName: parts[5],
     originalFileName: String(custom.originalFileName || parts[5]).slice(0, 300), contentType, size, uploadedBy: actor.email, uploadedAt: Timestamp.now() };
 }
 

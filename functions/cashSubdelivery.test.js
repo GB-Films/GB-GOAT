@@ -99,7 +99,9 @@ test('project cash recipients and collaborator handovers respect current access 
   const { initializeApp, deleteApp } = require('firebase-admin/app');
   const { getFirestore, FieldValue } = require('firebase-admin/firestore');
   const { createProviderFinanceHandler } = require('./providerFinance');
-  const app = initializeApp({ projectId: process.env.GCLOUD_PROJECT }, 'cash-participants-tests');
+  // Other emulator suites create a second general cash administrator with the
+  // same address. Keep this identity directory isolated so ambiguity checks stay real.
+  const app = initializeApp({ projectId: 'demo-goat-cash-participants' }, 'cash-participants-tests');
   const db = getFirestore(app);
   const timestamp = FieldValue.serverTimestamp;
   const handler = createCashSubdeliveryHandler({ db, timestamp });

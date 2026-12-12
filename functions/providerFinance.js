@@ -100,6 +100,7 @@ function normalizeRecord(input, intake = null) {
 }
 
 function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, bucketName, readMetadata, inspectUpload, verifyPaymentReceipt, invoiceStorage, reviewExpenseInvoices, clock=()=>new Date() }) {
+  const dashboardTotals = require('./dashboardTotals').createDashboardTotals(db);
   const readProject = createProjectScopedReads({ db, readFile, bucketName, readMetadata, timestamp });
   const { readProductionProviderDirectory } = require('./productionProviderDirectory');
   const editAreaExpense = require('./scopedAreaExpenseEdits').createScopedAreaExpenseEdits({ db, inspectUpload });
@@ -135,6 +136,10 @@ function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, buc
       return editAreaExpense(actor, input);
     }
     const admin = actor.email === 'info@granbertafilms.com' || user.data()?.role === 'admin' && require('./teamWorkAccess').hasTeamWorkAccess(user.data());
+    if (input.action === 'dashboardTotals') {
+      if (!admin || request.auth.token.email_verified !== true) deny();
+      return dashboardTotals(actor, input);
+    }
     if (input.action === 'reviewExistingExpenseInvoices') {
       if (!admin || request.auth.token.email_verified !== true) deny();
       const projectId = id(input.projectId), itemId = id(input.itemId);

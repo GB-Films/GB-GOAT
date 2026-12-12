@@ -277,7 +277,7 @@ function createProjectScopedReads({ db, readFile, bucketName, readMetadata, time
     return projects.filter(Boolean);
   }
 
-  async function snapshot(access, projectId, purpose) {
+  async function snapshot(access, projectId, purpose, includeDocuments) {
     if (purpose && !canReadTab(access, purpose)) return { project: { ...header(access.project), id: projectId }, budgetItems: [], areaExpenses: [], providers: [], documents: [], collaborators: [] };
     const auxiliary = !purpose;
     const collection = name => db.collection(`projects/${projectId}/${name}`);
@@ -286,7 +286,7 @@ function createProjectScopedReads({ db, readFile, bucketName, readMetadata, time
         ? scopedRows(collection('budgetItems'), access, row => canReadExpense(access, 'budgetItems', row)) : [],
       canReadTab(access, 'resumen', 'areas', 'saldos', 'proveedores')
         ? scopedRows(collection('areaExpenses'), access, row => canReadExpense(access, 'areaExpenses', row)) : [],
-      auxiliary && canReadTab(access, 'documentos')
+      auxiliary && includeDocuments && canReadTab(access, 'documentos')
         ? scopedRows(collection('projectDocuments'), access, row => canReadDocument(access, row)) : [],
       auxiliary && canReadTab(access, 'permisos') ? rows(collection('collaborators'), 300) : [],
     ]);
@@ -295,7 +295,7 @@ function createProjectScopedReads({ db, readFile, bucketName, readMetadata, time
       .filter(value => typeof value === 'string' && /^[\w-]{1,160}$/.test(value)))];
     const fullCatalogAccess = access.globalAdmin || access.user?.role === 'ayudante_admin';
     const existingDetails = new Set(expenseRows.filter(row => row.providerIdentityOnly !== true).map(row => row.providerId));
-    const providers = (providerIds.length ? await db.getAll(...providerIds.map(pid => db.doc(`providers/${pid}`))) : [])
+    const providers = (purpose !== 'resumen' && providerIds.length ? await db.getAll(...providerIds.map(pid => db.doc(`providers/${pid}`))) : [])
       .filter(row => row.exists).map(row => ({
         ...fields(row.data(), fullCatalogAccess || existingDetails.has(row.id) ? providerFields : providerIdentityFields),
         ...(row.data().registration?.status === 'complete' ? { registration: { status: 'complete' } } : {}), id: row.id }));
@@ -403,7 +403,7 @@ function createProjectScopedReads({ db, readFile, bucketName, readMetadata, time
     }
     if (input.action === 'projectScopedSnapshot') {
       const purpose = ['resumen', 'proveedores'].includes(input.purpose) ? input.purpose : undefined;
-      return wire(await snapshot(access, projectId, purpose));
+      return wire(await snapshot(access, projectId, purpose, input.includeDocuments !== false));
     }
     if (input.action === 'projectAdminAttachment') {
       if (!access.admin || !readFile) deny();

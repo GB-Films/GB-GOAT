@@ -1,3 +1,4 @@
+const { protectedRow } = require('./projectChanges');
 const { HttpsError } = require('firebase-functions/v2/https');
 const { projectFinanceAccess, linkedAllocation } = require('./projectFinanceAccess');
 const { hash, expenseInvoices } = require('./providerPortalModel');
@@ -71,7 +72,13 @@ function createDeleteUnpaidAreaExpense({ db, timestamp }) {
           budgetAreas: [...new Set(Object.values(indexRecords).flat().filter(a => a.collectionName === 'budgetItems').map(a => a.area))], updatedAt: now });
         tx.set(db.doc(`providerFinanceProviderIndex/${row.providerId}`), { updatedAt: now }, { merge: true });
       }
-      tx.create(auditRef, { action: 'unpaid_area_expense_deleted', ...scope, invoiceCount, previousDocument: row,
+      // Keep full snapshots for protected history. An ordinary deletion only needs
+      // its financial trace and the original scope for authorization on replay.
+      const previousDocument = protectedRow(row) ? row : {
+        area: row.area, subcategory: row.subcategory || '', total: Number(row.total) || 0,
+        providerId: row.providerId || '', receiptCount: list(row.otherReceipts).length,
+      };
+      tx.create(auditRef, { action: 'unpaid_area_expense_deleted', ...scope, invoiceCount, previousDocument,
         detachedRecordIds: recordIds, confirmedFingerprint: fingerprint, deletedBy: actor.uid, deletedByEmail: actor.email, createdAt: now });
       tx.delete(expenseRef);
       return { deleted: true, repeated: false };

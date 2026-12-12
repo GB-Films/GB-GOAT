@@ -60,12 +60,24 @@ try {
         paymentHistory: [ownPayment],
       }));
       await setDoc(doc(db, `${projectPath(id)}/budgetItems/budget`), expense(id, { area: 'Ejecutiva' }));
+      await setDoc(doc(db, `projectViewSignals/${id}`), { changedAt: date });
       await setDoc(doc(db, `projectCommercial/${id}`), { budgetTotal: 1000 });
     }
   });
 
   for (const id of ['imported', 'legacy']) {
     await assertFails(getDoc(doc(leadDb, projectPath(id))));
+    const signal = 'projectViewSignals/' + id;
+    await assertSucceeds(getDoc(doc(leadDb, signal)));
+    await assertFails(getDoc(doc(outsiderDb, signal)));
+    await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), signal)));
+    await assertFails(setDoc(doc(leadDb, signal), { changedAt: date }));
+    await assertFails(setDoc(doc(ownerDb, signal), { changedAt: date }));
+    const summary = { action: 'dashboardTotals', projectIds: [id] };
+    await assert.rejects(callAsLead(summary), error => error.code === 'permission-denied');
+    await assert.rejects(callAs(ownerUid, ownerEmail, summary), error => error.code === 'permission-denied');
+    const view = await callAs(adminUid, adminEmail, summary);
+    assert.deepEqual(Object.keys(view.results[0]).sort(), ['committedBudget', 'debt', 'projectId', 'spent']);
     // A collaborator can edit an unpaid row from the restricted projection.
     await assertSucceeds(setDoc(doc(leadDb, expensePath(id, 'created')), expense(id, {
       createdAt: serverTimestamp(), updatedAt: serverTimestamp(),

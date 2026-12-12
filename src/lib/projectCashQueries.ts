@@ -1,3 +1,4 @@
+import { watchProjectRefresh } from './projectRefresh';
 import { collection, getDocsFromServer, onSnapshot, query, where, type Firestore } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { canAccessGeneralCash } from './generalCashAccess';
@@ -41,27 +42,11 @@ export function watchProjectCashMovements(db: Firestore, projectId: string, emai
     onRows(snapshot.docs.map(row => ({ ...row.data(), id: row.id })));
   }, onError);
   let stopped = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let refreshing = false;
-  let repeat = false;
-  const refresh = async () => {
-    if (stopped) return;
-    if (refreshing) { repeat = true; return; }
-    refreshing = true;
-    clearTimeout(timer);
+  const stop = watchProjectRefresh(db, projectId, async () => {
     try {
       const rows = await readProjectCashMovements(db, projectId, email);
-      if (!stopped) {
-        onRows(rows);
-        timer = setTimeout(refresh, 12000);
-      }
+      if (!stopped) onRows(rows);
     } catch (error) { if (!stopped) onError(error as Error); }
-    finally {
-      refreshing = false;
-      if (repeat && !stopped) { repeat = false; void refresh(); }
-    }
-  };
-  window.addEventListener('focus', refresh);
-  void refresh();
-  return () => { stopped = true; clearTimeout(timer); window.removeEventListener('focus', refresh); };
+  });
+  return () => { stopped = true; stop(); };
 }

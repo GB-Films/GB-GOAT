@@ -3,7 +3,7 @@ import { canAccessGeneralCash } from '../../lib/generalCashAccess';
 import { projectAttachmentLink } from '../../lib/projectScopedData';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { collection, doc, runTransaction, serverTimestamp } from 'firebase/firestore';
-import { deleteObject, ref, uploadBytes } from 'firebase/storage';
+import { ref, uploadBytes } from 'firebase/storage';
 import { Calendar, DollarSign, ExternalLink, History, Loader2, Paperclip, Plus, Trash2, Wallet } from 'lucide-react';
 import { motion } from 'motion/react';
 import { db, storage } from '../../lib/firebase';
@@ -483,6 +483,8 @@ export function PaymentModal({
         }
         transaction.set(auditRef, {
           action: 'payment_corrected',
+          ...(latestPayment.receipt?.path && latestPayment.receipt.path !== nextReceipt?.path
+            ? { previousReceiptPath: latestPayment.receipt.path } : {}),
           collectionName,
           itemId: item.id,
           paymentId: latestPayment.id || '',
@@ -506,9 +508,6 @@ export function PaymentModal({
         return { updatedHistory, isFullyPaid, nextMovementRef, movementChanges };
       });
 
-      if (editReceipt && currentPayment.receipt?.path && currentPayment.receipt.path !== nextReceipt?.path) {
-        deleteObject(ref(storage, currentPayment.receipt.path)).catch(() => {});
-      }
 
       if (result.nextMovementRef && currentPayment.cashMovementId) {
         onCashMovementUpdated?.(result.nextMovementRef.id, { ...result.movementChanges, updatedAt: new Date() });
@@ -522,9 +521,6 @@ export function PaymentModal({
     } catch (error: any) {
       console.error('Error editing payment:', error);
       if (correctingOwnPayment) { setOwnPaymentError(error?.message || 'No se pudo actualizar el pago.'); return; }
-      if (editReceipt && nextReceipt?.path && nextReceipt.path !== currentPayment.receipt?.path) {
-        deleteObject(ref(storage, nextReceipt.path)).catch(() => {});
-      }
       if (error?.message === 'CASH_BALANCE_EXCEEDED') {
         alert('El monto supera el saldo disponible en la caja seleccionada.');
         return;
@@ -922,7 +918,6 @@ export function PaymentModal({
                 setThirdPartyPayerId('');
               } catch (err: any) {
                 console.error("Error updating payment:", err);
-                if (!scopedPayment && newPayment.receipt?.path) deleteObject(ref(storage, newPayment.receipt.path)).catch(() => {});
                 if (err?.message === 'PAYMENT_EXCEEDS_TOTAL') {
                   setPaymentError('No se registró el pago porque el gasto ya alcanzó su valor total. Actualizá y revisá el historial.');
                   return;
