@@ -493,7 +493,7 @@ export default function Reports() {
         </>}
       />
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 gap-2 sm:gap-3 xl:grid-cols-5">
         {[
           { label: 'Presupuesto', value: formatCurrency(totals.budget), icon: FileSpreadsheet },
           { label: 'Gastos', value: formatCurrency(totals.spent), icon: ReceiptText },
@@ -501,13 +501,13 @@ export default function Reports() {
           { label: 'Margen %', value: formatPercent(totals.marginPercent), icon: BarChart3, tone: totals.marginPercent < 0 ? 'text-rose-600' : 'text-emerald-700' },
           { label: 'Deuda', value: formatCurrency(totals.debt), icon: AlertTriangle },
         ].map((item) => (
-          <div key={item.label} className="bg-white p-4 rounded-lg border border-slate-200 shadow-sm">
+          <div key={item.label} className="min-w-0 rounded-lg border border-slate-200 bg-white p-3 shadow-sm last:col-span-2 sm:p-4 xl:last:col-span-1">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <div className="text-[9px] text-slate-400 font-bold uppercase mb-1 tracking-wider">{item.label}</div>
-                <div className={cn("text-xl font-black leading-none", item.tone || 'text-slate-900')}>{loading ? '...' : item.value}</div>
+                <div className="text-[10px] text-slate-500 font-semibold uppercase mb-1 tracking-wider">{item.label}</div>
+                <div className={cn("text-base sm:text-xl font-bold leading-tight [overflow-wrap:anywhere]", item.tone || 'text-slate-900')}>{loading ? '...' : item.value}</div>
               </div>
-              <div className="w-9 h-9 rounded-lg flex items-center justify-center bg-slate-50">
+              <div className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-50 sm:flex">
                 <item.icon className="w-4 h-4 text-slate-500" />
               </div>
             </div>
@@ -515,18 +515,19 @@ export default function Reports() {
         ))}
       </div>
 
-      <nav className="flex gap-2 p-1 bg-slate-100 rounded-lg overflow-x-auto">
+      <nav aria-label="Vistas del reporte" className="flex gap-1 rounded-lg bg-slate-100 p-1">
         {reportTabs.map((tab) => (
           <button
             key={tab.id}
             type="button"
+            aria-pressed={activeView === tab.id}
             onClick={() => setActiveView(tab.id)}
             className={cn(
-              "px-4 py-2 text-[10px] uppercase font-bold tracking-widest rounded-md transition-all whitespace-nowrap flex items-center gap-2",
-              activeView === tab.id ? "bg-white text-black shadow-sm" : "text-slate-400 hover:text-slate-700"
+              "flex min-h-10 flex-1 items-center justify-center gap-2 rounded-md px-1 text-xs font-semibold transition-colors sm:flex-none sm:px-4",
+              activeView === tab.id ? "bg-white text-black shadow-sm" : "text-slate-600 hover:text-slate-900"
             )}
           >
-            <tab.icon className="w-3 h-3" />
+            <tab.icon className="hidden size-4 sm:block" />
             {tab.label}
           </button>
         ))}

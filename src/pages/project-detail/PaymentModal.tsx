@@ -3,7 +3,7 @@ import { canAccessGeneralCash } from '../../lib/generalCashAccess';
 import { projectAttachmentLink } from '../../lib/projectScopedData';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { collection, doc, runTransaction, serverTimestamp } from 'firebase/firestore';
-import { deleteObject, ref, uploadBytes } from 'firebase/storage';
+import { ref, uploadBytes } from 'firebase/storage';
 import { Calendar, DollarSign, ExternalLink, History, Loader2, Paperclip, Plus, Trash2, Wallet } from 'lucide-react';
 import { motion } from 'motion/react';
 import { db, storage } from '../../lib/firebase';
@@ -307,7 +307,7 @@ export function PaymentModal({
 
     const maxEditableAmount = Math.max(0, (Number(item.total) || 0) - (totalPaid - (Number(currentPayment.amount) || 0)));
     if (toMoneyCents(nextAmount) > toMoneyCents(maxEditableAmount)) {
-      alert(`El pago no puede superar el saldo disponible de $${maxEditableAmount.toLocaleString()}.`);
+      alert(`El pago no puede superar el saldo disponible de $${maxEditableAmount.toLocaleString('es-AR')}.`);
       return;
     }
 
@@ -483,6 +483,8 @@ export function PaymentModal({
         }
         transaction.set(auditRef, {
           action: 'payment_corrected',
+          ...(latestPayment.receipt?.path && latestPayment.receipt.path !== nextReceipt?.path
+            ? { previousReceiptPath: latestPayment.receipt.path } : {}),
           collectionName,
           itemId: item.id,
           paymentId: latestPayment.id || '',
@@ -506,9 +508,6 @@ export function PaymentModal({
         return { updatedHistory, isFullyPaid, nextMovementRef, movementChanges };
       });
 
-      if (editReceipt && currentPayment.receipt?.path && currentPayment.receipt.path !== nextReceipt?.path) {
-        deleteObject(ref(storage, currentPayment.receipt.path)).catch(() => {});
-      }
 
       if (result.nextMovementRef && currentPayment.cashMovementId) {
         onCashMovementUpdated?.(result.nextMovementRef.id, { ...result.movementChanges, updatedAt: new Date() });
@@ -522,9 +521,6 @@ export function PaymentModal({
     } catch (error: any) {
       console.error('Error editing payment:', error);
       if (correctingOwnPayment) { setOwnPaymentError(error?.message || 'No se pudo actualizar el pago.'); return; }
-      if (editReceipt && nextReceipt?.path && nextReceipt.path !== currentPayment.receipt?.path) {
-        deleteObject(ref(storage, nextReceipt.path)).catch(() => {});
-      }
       if (error?.message === 'CASH_BALANCE_EXCEEDED') {
         alert('El monto supera el saldo disponible en la caja seleccionada.');
         return;
@@ -647,7 +643,8 @@ export function PaymentModal({
 
   return (
     <div
-      className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[300] flex items-center justify-center p-4"
+      role="dialog" aria-label="Pagos del gasto" aria-modal="true"
+      className="fixed inset-0 bg-slate-950/50 backdrop-blur-sm z-[300] flex items-end sm:items-center justify-center sm:p-4"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -657,49 +654,49 @@ export function PaymentModal({
         animate={{ opacity: 1, scale: 1 }}
         exit={{ opacity: 0, scale: 0.95 }}
         onMouseDown={(event) => event.stopPropagation()}
-        className="bg-white rounded-2xl w-full max-w-xl h-[92vh] max-h-[760px] shadow-2xl overflow-hidden flex flex-col"
+        className="bg-white rounded-t-2xl sm:rounded-2xl w-full max-w-xl max-h-[94dvh] sm:max-h-[min(92dvh,760px)] shadow-2xl overflow-hidden flex flex-col"
       >
-        <div className="shrink-0 px-5 py-4 border-b border-slate-100 flex justify-between items-center bg-slate-50/30">
-          <h2 className="text-xs font-bold uppercase tracking-widest text-slate-900 flex items-center gap-2">
+        <div className="shrink-0 px-4 py-2 border-b border-slate-100 flex justify-between items-center bg-slate-50/30">
+          <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
             <Wallet className="w-4 h-4 text-emerald-600" />
-            Gestión de Pagos
+            Pagos del gasto
           </h2>
-          <button onClick={onClose} className="text-slate-400 hover:text-black">
+          <button type="button" aria-label="Cerrar pagos" onClick={onClose} className="rounded-full p-3 text-slate-600 hover:bg-slate-100">
             <Plus className="w-5 h-5 rotate-45" />
           </button>
         </div>
 
-        <div className="min-h-0 flex-1 p-5 space-y-4 overflow-y-auto custom-scrollbar">
+        <div className="min-h-0 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-4 overflow-y-auto overscroll-contain custom-scrollbar">
           <div className="flex justify-between items-start gap-4">
             <div>
               <h3 className="text-sm font-bold text-slate-900">{item.description}</h3>
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">
+              <p className="text-sm font-medium text-slate-600 mt-1">
                 {item.providerName || 'Sin Proveedor asignado'}
               </p>
             </div>
             <div className="text-right">
-              <div className="text-lg font-black text-slate-900">${item.total?.toLocaleString()}</div>
-              <div className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Total Partida</div>
+              <div className="wrap-anywhere text-base sm:text-lg font-bold tabular-nums text-slate-900">${item.total?.toLocaleString('es-AR')}</div>
+              <div className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Costo</div>
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
               <div className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Pagado</div>
-              <div className="text-lg font-black text-emerald-600">
-                ${totalPaid.toLocaleString()}
+              <div className="wrap-anywhere text-base sm:text-lg font-bold tabular-nums text-emerald-600">
+                ${totalPaid.toLocaleString('es-AR')}
               </div>
             </div>
             <div className="bg-slate-900 p-3 rounded-xl">
               <div className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Saldo</div>
-              <div className="text-lg font-black text-white">
-                ${balance.toLocaleString()}
+              <div className="wrap-anywhere text-base sm:text-lg font-bold tabular-nums text-white">
+                ${balance.toLocaleString('es-AR')}
               </div>
             </div>
           </div>
 
-          {item.thirdPartyPayoutRequired && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><p className="mb-2">Este trabajo tiene una cuenta de cobro autorizada.</p>{canManagePayments && uploadAccessScope === 'global_admin' && projectId && item.providerId && <ProviderProfileButton providerId={item.providerId} nested paymentTarget={{ projectId, collectionName, expenseId: item.id }}>Registrar pago</ProviderProfileButton>}</div>}
-          {canManagePayments && !item.thirdPartyPayoutRequired && (
+          {item.thirdPartyPayoutRequired && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><p className="mb-2">Este trabajo tiene una cuenta de cobro autorizada.</p>{canManagePayments && balance > 0 && uploadAccessScope === 'global_admin' && projectId && item.providerId && <ProviderProfileButton providerId={item.providerId} nested paymentTarget={{ projectId, collectionName, expenseId: item.id }}>Registrar pago</ProviderProfileButton>}</div>}
+          {canManagePayments && !item.thirdPartyPayoutRequired && (balance > 0 || isSubmittingPayment || Boolean(paymentError)) && (
             <form onSubmit={async (e) => {
               e.preventDefault();
               if (!projectId || item.thirdPartyPayoutRequired) return;
@@ -734,7 +731,7 @@ export function PaymentModal({
               const remainingBalanceCents = Math.max(0, toMoneyCents(item.total) - totalPaidCents);
               const remainingBalance = remainingBalanceCents / 100;
               if (toMoneyCents(amount) > remainingBalanceCents) {
-                setPaymentError(`El pago no puede superar el saldo pendiente de $${remainingBalance.toLocaleString()}.`);
+                setPaymentError(`El pago no puede superar el saldo pendiente de $${remainingBalance.toLocaleString('es-AR')}.`);
                 return;
               }
 
@@ -921,7 +918,6 @@ export function PaymentModal({
                 setThirdPartyPayerId('');
               } catch (err: any) {
                 console.error("Error updating payment:", err);
-                if (!scopedPayment && newPayment.receipt?.path) deleteObject(ref(storage, newPayment.receipt.path)).catch(() => {});
                 if (err?.message === 'PAYMENT_EXCEEDS_TOTAL') {
                   setPaymentError('No se registró el pago porque el gasto ya alcanzó su valor total. Actualizá y revisá el historial.');
                   return;
@@ -1106,7 +1102,7 @@ export function PaymentModal({
                   {paymentError}
                 </div>
               )}
-              <button type="submit" disabled={balance <= 0.01 || isSubmittingPayment || Boolean(cancellingOwnPayment)} className="w-full py-3 bg-emerald-600 text-white rounded-xl text-[10px] font-bold tracking-widest uppercase hover:bg-emerald-700 transition-colors flex items-center justify-center gap-2 disabled:bg-slate-300 disabled:cursor-not-allowed">
+              <button type="submit" disabled={balance <= 0.01 || isSubmittingPayment || Boolean(cancellingOwnPayment)} className="w-full py-3 bg-emerald-600 text-white rounded-xl text-sm font-semibold hover:bg-emerald-700 transition-colors flex items-center justify-center gap-2 disabled:bg-slate-300 disabled:cursor-not-allowed">
                  {isSubmittingPayment ? <Loader2 className="w-4 h-4 animate-spin" /> : <DollarSign className="w-4 h-4" />}
                  {isSubmittingPayment ? 'Registrando pago...' : 'Registrar Pago'}
               </button>
@@ -1220,7 +1216,7 @@ export function PaymentModal({
                     ) : (
                       <div className="flex justify-between items-center">
                         <div className="flex-1">
-                          <div className="text-xs font-bold text-slate-900">${payment.amount.toLocaleString()}</div>
+                          <div className="text-xs font-bold text-slate-900">${payment.amount.toLocaleString('es-AR')}</div>
                           <div className="text-[9px] text-slate-400 uppercase font-medium">{payment.detail || 'Sin detalle'}</div>
                           <div className="mt-1 text-[8px] font-black uppercase tracking-widest text-slate-300">
                             {paymentAuthor ? `Cargado por ${paymentAuthor}` : 'Cargado por usuario no registrado'}

@@ -1,7 +1,7 @@
 const { setGlobalOptions } = require('firebase-functions/v2');
 const { HttpsError, onCall, onRequest } = require('firebase-functions/v2/https');
 const { defineSecret } = require('firebase-functions/params');
-const { defineString } = require('firebase-functions/params');
+const { defineString, defineBoolean } = require('firebase-functions/params');
 const { onDocumentWritten } = require('firebase-functions/v2/firestore');
 const { syncGoatProject } = require('./baniProjectSync');
 const { createImportHandler } = require('./crmProjectImport');
@@ -13,6 +13,22 @@ setGlobalOptions({ region: 'us-central1', maxInstances: 5, memory: '256MiB' });
 admin.initializeApp();
 
 const db = admin.firestore();
+const { processChange } = require('./projectChanges');
+const cleanupExpenseAttachments = defineBoolean('GOAT_EXPENSE_CLEANUP', { default: false });
+exports.projectViewChanged = onDocumentWritten({
+  document: 'projects/{projectId}/{collectionName}/{itemId}', database: '(default)', retry: true,
+}, event => processChange({
+  db, bucket: admin.storage().bucket(), timestamp: () => admin.firestore.FieldValue.serverTimestamp(),
+  cleanupEnabled: cleanupExpenseAttachments.value(), scope: event.params, before: event.data?.before.data(), after: event.data?.after.data(), eventTime: event.time,
+}));
+exports.projectHeaderChanged = onDocumentWritten({
+  document: 'projects/{projectId}', database: '(default)', retry: true,
+}, async event => {
+  const ref = db.doc('projectViewSignals/' + event.params.projectId);
+  if ((await db.doc('projects/' + event.params.projectId).get()).exists)
+    await ref.set({ changedAt: admin.firestore.FieldValue.serverTimestamp() });
+  else await ref.delete();
+});
 const invoiceStorage = {
   inspectFile: async path => {
     try {

@@ -8,7 +8,7 @@ export type UnpaidExpenseDeletionPreview = { fingerprint: string; label: string;
 export function unpaidExpenseDeletionConfirmation(source: Omit<UnpaidExpenseDeletionPreview, 'fingerprint'>) {
   const invoices = source.invoiceCount > 0
     ? `\n\nSe eliminarán de esta fila ${source.invoiceCount === 1 ? 'la factura cargada' : `las ${source.invoiceCount} facturas cargadas`}. Los originales compartidos con otras filas se conservarán en ellas.` : '';
-  return `¿Eliminar "${source.label}" de Áreas?\n\nÁrea: ${source.area}\nTotal: $${source.total.toLocaleString('es-AR')}${invoices}\n\nSe eliminará la fila y sus documentos adjuntos. Esta acción no se puede deshacer.`;
+  return `¿Eliminar "${source.label}" de Áreas?\n\nÁrea: ${source.area}\nTotal: $${source.total.toLocaleString('es-AR')}${invoices}\n\nSe eliminará la fila. Se conservan los respaldos compartidos o protegidos y la constancia de eliminación. Esta acción no se puede deshacer.`;
 }
 
 export async function deleteUnpaidExpenseWithConfirmation({ projectId, itemId, request, confirm, isCurrent, newId = () => crypto.randomUUID() }: {

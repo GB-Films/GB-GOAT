@@ -43,12 +43,12 @@
   .provider-portal .portal-panel { padding: 12px; border-radius: 12px; min-width: 0; }
   .provider-portal h1 { font-size: 20px; line-height: 1.2; }
   .provider-portal h2, .provider-portal h3 { font-size: 14px; line-height: 1.35; }
-  .provider-portal .text-sm { font-size: 12px; line-height: 1.45; }
-  .provider-portal .text-xs { font-size: 11px; line-height: 1.4; }
+  .provider-portal .text-sm { font-size: 13px; line-height: 1.45; }
+  .provider-portal .text-xs { font-size: 12px; line-height: 1.4; }
   .provider-portal .text-lg { font-size: 15px; }
-  .provider-portal .portal-button { min-height: 40px; max-width: 100%; padding: 6px 10px; gap: 6px; font-size: 12px; line-height: 1.35; border-radius: 9px; white-space: normal; }
-  .provider-portal .portal-tabs button { font-size: 12px; }
-  .provider-portal .portal-status { padding: 3px 7px; font-size: 10px; }
+  .provider-portal .portal-button { min-height: 44px; max-width: 100%; padding: 6px 10px; gap: 6px; font-size: 13px; line-height: 1.35; border-radius: 9px; white-space: normal; }
+  .provider-portal .portal-tabs button { font-size: clamp(10px, 3vw, 12px); overflow-wrap: normal; }
+  .provider-portal .portal-status { padding: 3px 7px; font-size: 11px; }
   .provider-portal .portal-details > summary { font-size: 13px; min-height: 36px; align-content: center; }
   .provider-portal .space-y-5 > :not(:last-child) { margin-block-end: 12px; }
   .provider-portal .space-y-4 > :not(:last-child) { margin-block-end: 10px; }

@@ -1,3 +1,4 @@
+import { PageHeader } from '../components/PageHeader';
 import { useEffect, useState } from "react";
 import { collection, getDocs } from "firebase/firestore";
 import { db } from "../lib/firebase";
@@ -52,14 +53,14 @@ export default function ProviderPortalAdmin() {
     });
   }
   return (
-    <div className="mx-auto max-w-5xl space-y-5 p-4">
-      <h1 className="text-2xl font-bold">Accesos de proveedores</h1>
+    <div className="mx-auto max-w-5xl space-y-4">
+      <PageHeader eyebrow="GB GOAT / Portal" title="Accesos de proveedores" />
       {error && (
         <p role="alert" className="rounded bg-red-50 p-3 text-red-700">
           {error}
         </p>
       )}
-      <section className="rounded-2xl border bg-white p-4 space-y-3">
+      <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6 space-y-3">
         <h2 className="font-semibold">
           Preparar acceso de proveedores existentes
         </h2>
@@ -69,7 +70,7 @@ export default function ProviderPortalAdmin() {
         </p>
         <button
           disabled={busy}
-          className="rounded border px-3 py-2"
+          className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold hover:bg-slate-50"
           onClick={() =>
             run(async () =>
               setPlan(await portalAdminRequest({ action: "prepareAccess" })),
@@ -125,7 +126,7 @@ export default function ProviderPortalAdmin() {
       {reviews.map((d) => (
         <section
           key={d.id}
-          className="space-y-3 rounded-2xl border bg-white p-4"
+          className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-6"
         >
           <h3 className="font-semibold">
             Representación de empresa{" "}
@@ -134,38 +135,38 @@ export default function ProviderPortalAdmin() {
           <p className="text-xs text-slate-500">
             Proveedor {d.providerId} · Firma {d.proof.signedAt}
           </p>
-          <div className="flex flex-wrap gap-2">{(['signed', 'certificate'] as const).map(artifact => <button key={artifact} type="button" disabled={busy} className="rounded border px-3 py-2 text-xs text-blue-700" onClick={() => run(async () => { downloadPortalFile(await portalAdminRequest({ action: 'declarationFile', providerId: d.providerId, declarationId: d.id, artifact })); })}>{artifact === 'signed' ? 'Ver declaración firmada' : 'Ver certificado de firma'}</button>)}</div>
+          <div className="flex flex-wrap gap-2">{(['signed', 'certificate'] as const).map(artifact => <button key={artifact} type="button" disabled={busy} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold hover:bg-slate-50 text-xs text-blue-700" onClick={() => run(async () => { downloadPortalFile(await portalAdminRequest({ action: 'declarationFile', providerId: d.providerId, declarationId: d.id, artifact })); })}>{artifact === 'signed' ? 'Ver declaración firmada' : 'Ver certificado de firma'}</button>)}</div>
           <div className="space-y-2 text-sm">
             <p><strong>{d.content.provider.name}</strong> · CUIT {d.content.provider.cuit}</p>
             <p>Representante: {d.content.representative?.name || d.content.profile?.name} · DNI {d.content.representative?.dni || 'No informado en esta versión'}</p>
             <p>Cargo o carácter: {d.content.representative?.role || 'No informado'}</p><p>Cuenta de representación: {d.actor.email}</p>
-            <label className="block">Alcance de las facultades revisadas<textarea className="mt-1 block w-full rounded border p-2" maxLength={500} value={approvedScope[d.id] || ''} onChange={event => setApprovedScope({ ...approvedScope, [d.id]: event.target.value })} /></label>
+            <label className="block">Alcance de las facultades revisadas<textarea className="mt-1 block w-full rounded-lg border border-slate-200 p-2" maxLength={500} value={approvedScope[d.id] || ''} onChange={event => setApprovedScope({ ...approvedScope, [d.id]: event.target.value })} /></label>
             {!['company-representation-v2', 'company-representation-v3'].includes(d.content.version) && <p className="text-amber-800">Antecedente anterior. La persona puede preparar una nueva declaración desde Mi proveedor, sin esperar aprobación.</p>}
           </div>
-          {!!d.content.evidence?.length && <div className="flex flex-wrap gap-2">{d.content.evidence.map((file: any) => <button key={file.id} type="button" disabled={busy} className="rounded border px-3 py-2 text-xs text-blue-700" onClick={() => run(async () => { downloadPortalFile(await portalAdminRequest({ action: 'evidenceFile', providerId: d.providerId, evidenceId: file.id })); })}>Ver respaldo: {file.fileName}</button>)}</div>}
+          {!!d.content.evidence?.length && <div className="flex flex-wrap gap-2">{d.content.evidence.map((file: any) => <button key={file.id} type="button" disabled={busy} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold hover:bg-slate-50 text-xs text-blue-700" onClick={() => run(async () => { downloadPortalFile(await portalAdminRequest({ action: 'evidenceFile', providerId: d.providerId, evidenceId: file.id })); })}>Ver respaldo: {file.fileName}</button>)}</div>}
           <fieldset className="space-y-2 rounded-lg border p-3"><legend className="px-1 text-sm font-semibold">Comprobaciones de administración</legend>{Object.entries({
             companyVerified: 'Revisé la documentación y coincide la empresa y su CUIT.', identityVerified: 'Revisé el DNI y la identidad de quien firma, y confirmé el correo que usará para representar a esta empresa.', authorityVerified: 'La documentación acredita las facultades vigentes del representante.', scopeVerified: 'El alcance documentado permite las gestiones y firmas que se van a habilitar.',
           }).map(([key, label]) => <label key={key} className="flex items-start gap-2 text-sm"><input type="checkbox" checked={!!checks[d.id]?.[key]} onChange={event => setChecks(current => ({ ...current, [d.id]: { ...current[d.id], [key]: event.target.checked } }))} /><span>{label}</span></label>)}</fieldset>
           <label className="block text-sm">
             Motivo / respaldo de la revisión
             <textarea
-              className="mt-1 w-full rounded border p-2"
+              className="mt-1 w-full rounded-lg border border-slate-200 p-2"
               value={reason[d.id] || ""}
               onChange={(e) => setReason({ ...reason, [d.id]: e.target.value })}
             />
           </label>
           <div className="flex flex-wrap gap-2">
             <button disabled={busy || !reason[d.id]?.trim()} className="rounded bg-emerald-700 px-3 py-2 text-sm text-white disabled:opacity-40" onClick={() => review(d, 'approved')}>Aprobar representación de empresa</button>
-            <button disabled={busy || !reason[d.id]?.trim()} className="rounded border px-3 py-2 text-sm disabled:opacity-40" onClick={() => review(d, 'rejected')}>Rechazar</button>
+            <button disabled={busy || !reason[d.id]?.trim()} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold hover:bg-slate-50 disabled:opacity-40" onClick={() => review(d, 'rejected')}>Rechazar</button>
           </div>
         </section>
       ))}
-      <section className="rounded-2xl border bg-white p-4 space-y-3">
+      <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6 space-y-3">
         <h2 className="font-semibold">
           Asociaciones y publicación de comprobantes
         </h2>
         <select
-          className="w-full rounded border p-2"
+          className="w-full rounded-lg border border-slate-200 p-2"
           aria-label="Proveedor del comprobante"
           value={providerId}
           onChange={(e) => {
@@ -187,7 +188,7 @@ export default function ProviderPortalAdmin() {
             Correo de la cuenta Google que representará a este proveedor
             <input
               type="email"
-              className="mt-1 w-full rounded border p-2"
+              className="mt-1 w-full rounded-lg border border-slate-200 p-2"
               value={accessEmail}
               onChange={(e) => { setAccessEmail(e.target.value); setAccessNotice(''); }}
             />
@@ -257,7 +258,7 @@ export default function ProviderPortalAdmin() {
         </div>
         <button
           disabled={busy || !providerId}
-          className="rounded border px-3 py-2"
+          className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold hover:bg-slate-50"
           onClick={() =>
             run(async () => {
               setFiles(

@@ -12,6 +12,6 @@ export function searchedExpenseAreas<T extends { area: string; expenses: readonl
 }
 
 // Reveal matches without overwriting the user's collapse preferences.
-export function expenseGroupCollapsed(saved: boolean | undefined, search: string): boolean {
-  return !normalizeSearchText(search) && Boolean(saved);
+export function expenseGroupCollapsed(saved: boolean | undefined, search: string, filtering = false): boolean {
+  return !filtering && !normalizeSearchText(search) && Boolean(saved);
 }

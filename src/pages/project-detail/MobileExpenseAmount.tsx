@@ -1,3 +1,4 @@
+import { expensePaymentState } from './ExpenseView';
 import { useState } from 'react';
 import { mobileExpenseAmountUpdate } from '../../lib/mobileExpenseAmount';
 import { cn } from '../../lib/utils';
@@ -14,7 +15,7 @@ export function MobileExpenseAmount({ item, canEdit, paidAmount, onUpdate, readO
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [openedItem, setOpenedItem] = useState<any>(null);
-  const fullyPaid = item.paid === true || (paidAmount > 0 && paidAmount >= Number(item.total || 0));
+  const fullyPaid = expensePaymentState(item, paidAmount) === 'paid';
   return <>
     <button type="button" onClick={() => {
       setTotal(Number(item.total) ? String(item.total).replace('.', ',') : '');
@@ -22,9 +23,9 @@ export function MobileExpenseAmount({ item, canEdit, paidAmount, onUpdate, readO
       setOpenedItem(item); setError(''); setOpen(true);
     }} className="shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-right"
       title={canEdit ? 'Ingresar o editar importe del gasto' : 'Ver importe del gasto'}>
-      <span className="block text-[9px] font-bold uppercase text-slate-500">Total {canEdit ? '· Editar' : ''}</span>
-      <span className={cn('block font-mono text-sm font-black', fullyPaid ? 'text-emerald-600' : 'text-slate-900')}>${Number(item.total || 0).toLocaleString('es-AR')}</span>
-      {!fullyPaid && paidAmount > 0 && <span className="block text-[9px] font-bold text-emerald-600">Pagado ${paidAmount.toLocaleString('es-AR')}</span>}
+      <span className="block text-[11px] font-medium text-slate-500">Total {canEdit ? '· Editar' : ''}</span>
+      <span className={cn('block tabular-nums text-base font-black', fullyPaid ? 'text-emerald-600' : 'text-slate-900')}>${Number(item.total || 0).toLocaleString('es-AR')}</span>
+      {!fullyPaid && paidAmount > 0 && <span className="block text-[11px] font-bold text-emerald-600">Pagado ${paidAmount.toLocaleString('es-AR')}</span>}
     </button>
     {open && <ProjectDialog title={canEdit ? 'Importe del gasto' : 'Detalle del importe'} onClose={() => { if (!saving) setOpen(false); }}>
       <form className="space-y-4" onSubmit={async event => {

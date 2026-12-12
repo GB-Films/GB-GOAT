@@ -255,7 +255,7 @@ export default function ProviderPortal() {
   return (
     <div className="provider-portal mx-auto min-w-0 max-w-6xl space-y-3 p-1 sm:space-y-5 sm:p-5">
       <header className={box}>
-        <h1 className="text-2xl font-bold tracking-tight">Mi proveedor</h1>
+        <h1 className="text-2xl font-bold tracking-tight"><span className="lg:hidden">Mi ficha</span><span className="hidden lg:inline">Mi proveedor</span></h1>
         <p className="mt-1 text-sm text-slate-600 sm:mt-2">
           {user?.displayName && <span className="mr-2 font-medium text-slate-800">{user.displayName}</span>}<span className="break-all">{user?.email}</span>
         </p>
@@ -291,7 +291,7 @@ export default function ProviderPortal() {
         ) : !members.length ? (
           <p className="mt-3 text-sm">
             {hasLoaded && !error
-              ? "Tu cuenta no tiene una ficha de proveedor asociada. Podés consultar tus documentos asignados; para vincular una ficha, contactá a administración."
+              ? "Tu cuenta no tiene una ficha de proveedor asociada. Podés consultar tus documentos asignados. Para vincular una ficha, contactá a administración."
               : error
                 ? "No pudimos comprobar tu representación."
                 : "Consultando tu cuenta…"}
@@ -299,7 +299,7 @@ export default function ProviderPortal() {
         ) : representsAnotherProvider(selected) ? <p className="mt-3 text-sm text-slate-600">Representás a <strong className="text-slate-900">{selected.name}</strong></p> : null}
         {user?.email && <ProviderSigningGuide email={user.email} needsRepresentation={selected?.status === 'needs_confirmation' && selected?.type === 'empresa'} pendingCount={pendingCount} onDocuments={() => { setError(''); setTab('Documentos'); }} />}
       </header>
-      <ProviderPendingSignatures documents={docs} onSign={setSigning}
+      <ProviderPendingSignatures hideDocumentShortcut={tab === 'Documentos'} documents={docs} onSign={setSigning}
         onDifference={async (doc, message) => {
           await portalRequest({ action: 'reportCashReceiptDifference', providerId: doc.providerId, receiptId: doc.cashReceiptId || doc.documentId, message });
           await loadDocuments();
@@ -333,25 +333,30 @@ export default function ProviderPortal() {
       {view && <ProviderConfirmationNotice status={view.profileConfirmation?.status} review={view.profileReview} onReview={reviewProfileData} />}
       <nav
         aria-label="Secciones del proveedor"
-        className="portal-tabs grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-sm shadow-slate-200/20 sm:flex sm:overflow-x-auto sm:rounded-2xl sm:p-1.5"
+        className="portal-tabs grid grid-cols-5 gap-0.5 rounded-xl border border-slate-200 bg-white p-1 shadow-sm shadow-slate-200/20 lg:flex lg:justify-between lg:rounded-2xl lg:p-1.5"
       >
         {tabs.map((t, index) => { const Icon = tabIcons[index]; const pending = t === 'Documentos' && pendingCount > 0; return (
           <button
             key={t}
             type="button"
             aria-current={tab === t ? 'page' : undefined}
-            aria-label={pending ? `Documentos: ${pendingCount} pendientes de tu firma` : t}
+            aria-label={pending ? `Documentos: ${pendingCount} ${pendingCount === 1 ? 'pendiente' : 'pendientes'} de tu firma` : t}
             onClick={() => { setError(''); setTab(t); }}
-            className={`flex min-h-10 min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-xs sm:min-h-11 sm:gap-2 sm:rounded-xl sm:py-2 sm:text-sm font-medium transition-colors sm:px-4 ${pending ? `bg-amber-100 text-amber-950 hover:bg-amber-200 ${tab === t ? 'ring-2 ring-inset ring-amber-400' : ''}` : tab === t ? 'bg-slate-900 text-white hover:bg-slate-800' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}`}
+            className={`flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-lg py-1 text-xs font-medium transition-colors lg:min-h-11 lg:flex-1 lg:flex-row lg:gap-2 lg:text-sm ${tab === t ? 'bg-slate-900 text-white hover:bg-slate-800' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}`}
           >
-            <Icon className={`h-4 w-4 shrink-0 ${pending ? 'max-[380px]:hidden' : ''}`} aria-hidden="true" /><span className="sm:hidden">{t === "Pagos y retenciones" ? "Pagos" : t}</span><span className="hidden sm:inline">{t}</span>{pending && <span className="flex min-w-5 items-center justify-center rounded-full bg-amber-400 px-1 text-xs font-bold leading-5 text-amber-950" aria-hidden="true">{pendingCount}</span>}
+            <span className="relative">
+              <Icon className="h-4 w-4" aria-hidden="true" />
+              {pending && <span className="absolute -right-2 -top-1 h-2.5 w-2.5 rounded-full border border-white bg-amber-500" aria-hidden="true" />}
+            </span>
+            <span className="lg:hidden">{t === 'Pagos y retenciones' ? 'Pagos' : t === 'Documentos' ? 'Docs' : t === 'Mis datos' ? 'Datos' : t}</span>
+            <span className="hidden lg:inline">{t}</span>
           </button>
         ); })}
       </nav>
       {tab === "Trabajos" && (
         <section className="space-y-3">
           <div className="flex flex-wrap items-start justify-between gap-2">
-            <div><h2 className="text-lg font-semibold">Tus trabajos</h2><p className="mt-1 text-sm text-slate-600">Cuando producción carga un trabajo a tu nombre, aparece en su proyecto. Abrilo para ver los importes y pagos.</p></div>
+            <h2 className="self-center text-lg font-semibold">Tus trabajos</h2>
             {view?.provider.type === 'persona' && <button type="button" className="portal-button" onClick={reviewThirdParty}>Autorizar a un tercero <ArrowRight className="size-4" aria-hidden="true" /></button>}
           </div>
           <ProviderWorkList key={providerId} works={view?.works || []} emptyMessage={providerWorkEmptyMessage(hasLoaded, selected, !!view)} />
@@ -362,10 +367,9 @@ export default function ProviderPortal() {
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h2 className="text-lg font-semibold">Tus facturas</h2>
-              <p className="mt-1 text-sm text-slate-600">Consultá y descargá las facturas de tus trabajos.</p>
-              {view?.provider.type === 'persona' && <p className="mt-1 text-sm text-slate-600">Si otra persona emitió la factura, podés cargarla antes o después de firmar la autorización para que cobre por vos.</p>}
+              {view?.provider.type === 'persona' && <p className="mt-1 text-sm text-slate-600">Podés subir una factura de un tercero antes o después de autorizarlo.</p>}
             </div>
-            {view?.provider.type === 'persona' && <button type="button" className="portal-button" onClick={reviewThirdParty}>Quién factura y cobra por mí <ArrowRight className="size-4" aria-hidden="true" /></button>}
+            {view?.provider.type === 'persona' && <button type="button" className="portal-button" onClick={reviewThirdParty}>Autorizar a un tercero <ArrowRight className="size-4" aria-hidden="true" /></button>}
           </div>
           {invoiceNotice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{invoiceNotice}</p>}
           {!view && <p className={box + ' text-sm text-slate-500'}>{!hasLoaded ? 'Cargando tus facturas…' : 'Tus facturas aparecerán al habilitar la ficha de proveedor.'}</p>}
@@ -398,7 +402,7 @@ export default function ProviderPortal() {
       )}
       {tab === "Pagos y retenciones" && (
         <section className="space-y-3">
-          <div><h2 className="text-lg font-semibold">Pagos y retenciones</h2><p className="mt-1 text-sm text-slate-600">Consultá los pagos, retenciones y reintegros registrados. Si tienen comprobante, podés descargarlo acá.</p></div>
+          <h2 className="text-lg font-semibold">Pagos y retenciones</h2>
           {!view && <p className={box + ' text-sm text-slate-500'}>{!hasLoaded ? 'Cargando tus pagos…' : 'Tus pagos aparecerán al habilitar la ficha de proveedor.'}</p>}
           {view?.works.filter((w: any) => w.payments.length || w.otherCount || w.markedPaidWithoutDetails).map((w: any) => (
             <div className={box} key={w.key}>
@@ -412,8 +416,11 @@ export default function ProviderPortal() {
                   className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-sm"
                 >
                   <span>
-                    {p.date?.slice(0, 10)} · {money(p.amount, w.currency)}{" "}
-                    {p.sharedRecordId ? "· Aplicación de pago distribuido" : ""}
+                    <strong className="block text-base tabular-nums">{money(p.amount, w.currency)}</strong>
+                    <span className="text-xs text-slate-600">
+                      {p.date?.slice(0, 10).split('-').reverse().join('/') || 'Sin fecha'}
+                      {p.sharedRecordId && ' · Pago distribuido'}
+                    </span>
                   </span>
                   {p.hasReceipt && (
                     <button
@@ -479,7 +486,7 @@ export default function ProviderPortal() {
       />}
       {tab === "Mis datos" && view && (
         <>
-          <div><h2 className="text-lg font-semibold">Tu ficha de proveedor</h2><p className="mt-1 text-sm text-slate-600">Revisá tu información de contacto, tu cuenta de acceso y tus datos de cobro.</p></div>
+          <h2 className="text-lg font-semibold">Mis datos</h2>
           <div key={providerId}><ProviderProfileForm provider={view.provider} declarations={view.declarations} labels={labels} draft={draft} onChange={setDraft} busy={busy} notice={profileNotice} confirmationRequired={view.profileConfirmation?.status === 'required'} accessEmail={user?.email || ''} onVerifyAccount={email => verifyProviderGoogleAccount(providerId, email)} onPrepare={input => prepare('prepareProfile', input)} onApplySigned={async id => { await applyDeclaration(id, 'profile'); }} /></div>
           {view.provider.type === 'empresa' && <details className="portal-details portal-panel" key={`company/${providerId}`}><summary>Tu representación de la empresa</summary><div className="mt-4"><CompanyRepresentationForm providerId={providerId} email={user?.email || ''} busy={busy} onPrepare={input => prepare('prepareRepresentation', input)} /></div></details>}
           {view.provider.type === 'persona' && <details key={`third-party/${providerId}`} id="provider-third-party" className="portal-details portal-panel scroll-mt-3"><summary className="font-bold">Quién factura y cobra por mí</summary><div className="mt-4"><ThirdPartyAuthorizationForm embedded works={view.works} party={party} onChange={setParty} busy={busy}

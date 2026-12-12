@@ -64,8 +64,8 @@ export function ProviderPortalDocuments({ documents, declarations, providerId, p
     <div className="mt-3 space-y-3">{group.documents.map(card)}</div>
   </details>);
   return <section className="space-y-5" aria-label="Tus documentos">
-    <div className="flex items-start justify-between gap-2"><div><h2 className="text-lg font-semibold">Tus documentos</h2><p className="mt-1 text-sm text-slate-600">Abrí una categoría para firmar los pendientes o descargar tus documentos.</p></div>
-      <button disabled={busy || loading} className="portal-button" onClick={onRefresh}><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />Actualizar</button></div>
+    <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">Tus documentos</h2>
+      <button disabled={busy || loading} className="portal-button shrink-0 whitespace-nowrap" onClick={onRefresh}><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />Actualizar</button></div>
     {notice && <p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
     {!loaded && loading && <p role="status" className="portal-panel text-sm text-slate-500">Buscando tus documentos…</p>}
     {[
@@ -80,7 +80,7 @@ export function ProviderPortalDocuments({ documents, declarations, providerId, p
       const total = category.docs.length + category.statements.length, attention = needs.length + active.length;
       if (!total && category.key === 'profile') return null;
       return <details key={category.key} id={`provider-documents-${category.key}`} aria-label={category.title} open={attention > 0 || undefined} className="portal-details portal-panel scroll-mt-3">
-        <summary className="flex flex-wrap items-center gap-2"><span className="flex-1 font-semibold">{category.title}</span><span className="portal-status">{total}</span>{attention > 0 && <span className="portal-status portal-status-pending">{attention} pendientes</span>}</summary>
+        <summary className="flex flex-wrap items-center gap-2"><span className="flex-1 font-semibold">{category.title}</span><span className="portal-status">{total}</span>{attention > 0 && <span className="portal-status portal-status-pending">{attention} {attention === 1 ? 'pendiente' : 'pendientes'}</span>}</summary>
         <div className="mt-4 space-y-4">
           {category.key === 'third-party' && onEditThirdParties && <button type="button" className="portal-button" onClick={onEditThirdParties}>Autorizar a un tercero</button>}
           {!!attention && <section className="space-y-3" aria-label="Documentos pendientes"><h3 className="text-sm font-semibold text-amber-900">Necesitan tu atención</h3>{projects(needs)}{active.map(declarationCard)}</section>}

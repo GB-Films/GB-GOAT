@@ -271,7 +271,7 @@ export default function Projects() {
     <div className="max-w-full mx-auto space-y-3 sm:space-y-6">
       <PageHeader
         eyebrow="GB GOAT / Catálogo"
-        title="Histórico y activas"
+        title="Proyectos"
         className="gap-3 pb-4 sm:gap-4 sm:pb-6"
         actions={isAppAdmin ? (
           <button 
@@ -285,16 +285,16 @@ export default function Projects() {
       />
 
       <div className="flex flex-wrap gap-3">
-        <div role="group" aria-label="Proyectos actuales e históricos" className="flex gap-1 rounded-lg bg-slate-100 p-1">
+        <div role="group" aria-label="Proyectos actuales e históricos" className="flex w-full gap-1 sm:w-auto rounded-lg bg-slate-100 p-1">
           {([['current', 'Actuales'], ['historical', 'Históricos'], ['all', 'Todos']] as const).map(([value, label]) => (
-            <button key={value} type="button" aria-pressed={projectScope === value} onClick={() => setProjectScope(value)} className={cn('rounded-md px-3 py-1 text-xs', projectScope === value ? 'bg-white font-semibold text-blue-700 shadow-sm' : 'text-slate-600')}>{label}</button>
+            <button key={value} type="button" aria-pressed={projectScope === value} onClick={() => setProjectScope(value)} className={cn('min-h-9 flex-1 rounded-md px-3 py-1 text-xs sm:flex-none', projectScope === value ? 'bg-white font-semibold text-blue-700 shadow-sm' : 'text-slate-600')}>{label}</button>
           ))}
         </div>
-        <div className="relative flex-1">
+        <div className="relative min-w-0 flex-1">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-300" />
           <input 
             type="text" 
-            placeholder="Buscar por nombre, código, cliente o marca..."
+            aria-label="Buscar proyectos" placeholder="Nombre, código, cliente o marca"
             value={searchTerm}
             onChange={(event) => setSearchTerm(event.target.value)}
             className="w-full pl-10 pr-4 py-2 bg-white border border-slate-200 rounded text-sm focus:outline-none focus:border-slate-400 transition-all placeholder:text-slate-300"
@@ -331,11 +331,11 @@ export default function Projects() {
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0 }}
-                className="group bg-white p-3 sm:p-6 rounded-lg sm:rounded-xl border border-slate-200 hover:border-slate-900 transition-all shadow-sm shadow-slate-200/50 cursor-pointer h-full"
+                className="group flex h-full flex-col bg-white p-3 sm:p-5 rounded-lg sm:rounded-xl border border-slate-200 hover:border-slate-900 transition-all shadow-sm shadow-slate-200/50 cursor-pointer"
               >
-                <div className="flex justify-between items-start mb-2 sm:mb-6">
+                <div className="flex justify-between items-start mb-2 sm:mb-4">
                   <span className={cn(
-                    "text-[8px] sm:text-[10px] font-bold uppercase tracking-widest px-2 py-1 rounded",
+                    "text-[10px] font-semibold uppercase tracking-wide px-2 py-1 rounded",
                     statusColors[project.status] || 'bg-slate-50 text-slate-400'
                   )}>
                     {project.status}
@@ -368,28 +368,18 @@ export default function Projects() {
                 <h3 className="text-sm sm:text-xl font-bold text-slate-900 leading-tight mb-1 sm:mb-2 line-clamp-1 sm:line-clamp-none">
                   {project.name}
                 </h3>
-                {project.projectCode && <div className="text-[9px] font-bold text-slate-400 mb-1">{project.projectCode}</div>}
+                {project.projectCode && <div className="text-xs font-medium text-slate-500 mb-1">{project.projectCode}</div>}
                 
-                <div className="text-[8px] sm:text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-0 sm:mb-4 space-y-0.5">
+                <div className="text-xs font-medium text-slate-600 mb-0 sm:mb-3 space-y-0.5">
                   {project.clientName && <div className="truncate">Cliente: {project.clientName}</div>}
                   {project.companyName && <div className="truncate">Empresa: {project.companyName}</div>}
                   {project.brandName && <div className="truncate">Marca: {project.brandName}</div>}
                 </div>
                 
-                <p className="hidden sm:block text-xs text-slate-400 line-clamp-2 mb-8 font-medium font-sans">
-                  {project.description || 'Sin descripción detallada disponible.'}
-                </p>
-                
-                <div className="hidden sm:flex items-center justify-between pt-4 border-t border-slate-50">
-                  <div className="text-[10px] font-bold text-slate-300 uppercase tracking-tighter">
-                      Creado: {project.createdAt ? new Date(project.createdAt.seconds * 1000).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '-'}
-                  </div>
-                  <div className="flex -space-x-1">
-                    {[1, 2, 3].map(u => (
-                      <div key={u} className="w-5 h-5 rounded-full border border-white bg-slate-100" />
-                    ))}
-                  </div>
-                </div>
+                {project.description && <p className="mb-3 hidden text-xs leading-relaxed text-slate-500 sm:line-clamp-2">{project.description}</p>}
+                {project.createdAt?.seconds && <p className="mt-auto hidden border-t border-slate-100 pt-3 text-xs text-slate-500 sm:block">
+                  Creado el {new Date(project.createdAt.seconds * 1000).toLocaleDateString('es-AR')}
+                </p>}
               </motion.div>
             </Link>
           ))}
@@ -399,7 +389,7 @@ export default function Projects() {
       {/* New Project Modal */}
       <AnimatePresence>
         {showNewModal && isAppAdmin && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-[310] flex items-center justify-center p-2 sm:p-4">
             <motion.div 
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -411,7 +401,7 @@ export default function Projects() {
               initial={{ opacity: 0, scale: 0.98 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.98 }}
-              className="bg-white rounded-xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-8 relative z-10 border border-slate-200 shadow-2xl shadow-slate-200/50"
+              className="bg-white rounded-xl w-full max-w-lg max-h-[92dvh] overflow-y-auto p-4 sm:p-8 relative z-10 border border-slate-200 shadow-2xl shadow-slate-200/50"
             >
               <h2 className="text-xs font-bold uppercase tracking-widest mb-8 border-l-4 border-black pl-4">Nueva Producción</h2>
               <form onSubmit={handleCreateProject} className="space-y-6">

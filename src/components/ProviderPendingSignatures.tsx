@@ -15,7 +15,8 @@ function receiptAmount(doc: ReceiptDocument) {
   return [parts.arsCents ? format(parts.arsCents, 'ARS') : '', parts.usdCents ? format(parts.usdCents, 'USD') : ''].filter(Boolean).join(' + ');
 }
 
-export function ProviderPendingSignatures({ documents, onOpen, onSign, onDifference }: {
+export function ProviderPendingSignatures({ documents, onOpen, onSign, onDifference, hideDocumentShortcut = false }: {
+  hideDocumentShortcut?: boolean;
   documents: any[];
   onOpen: (category: string) => void;
   onSign: (document: ReceiptDocument) => void;
@@ -29,7 +30,7 @@ export function ProviderPendingSignatures({ documents, onOpen, onSign, onDiffere
   const receipts = [...new Map<string, ReceiptDocument>(pending.filter(doc => doc.declarationKind === 'cash_receipt')
     .map(doc => [doc.documentId || doc.id, doc])).values()];
   const other = pending.filter(doc => doc.declarationKind !== 'cash_receipt');
-  const total = pendingPortalSignatureCount(other);
+  const total = hideDocumentShortcut ? 0 : pendingPortalSignatureCount(other);
   if (!receipts.length && !total) return null;
   return <section aria-label="Firmas pendientes" className="space-y-2">
     {receipts.map(doc => <article key={doc.id} className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-amber-950 sm:p-3">

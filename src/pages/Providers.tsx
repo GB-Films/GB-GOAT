@@ -646,7 +646,7 @@ export default function Providers() {
     <div className="max-w-full mx-auto space-y-6">
       <PageHeader
         eyebrow="GB GOAT / Recursos"
-        title="Base de contactos"
+        title="Proveedores"
         actions={<>
           {canEditProviders && <button type="button" disabled={loading} onClick={() => setShowDataExport(true)} className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-40"><Download className="h-4 w-4"/>Exportar datos</button>}
           {canCreateProviders && (
@@ -728,7 +728,7 @@ export default function Providers() {
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-300" />
           <input
             type="text"
-            placeholder="Buscar por nombre, razón social, DNI, CUIT, email o categoría..."
+            aria-label="Buscar proveedores" placeholder="Nombre, DNI, CUIT, email o categoría"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="w-full pl-10 pr-4 py-3 bg-white border border-slate-200 rounded-lg text-sm focus:outline-none focus:border-slate-400 transition-all placeholder:text-slate-300"
@@ -750,7 +750,7 @@ export default function Providers() {
         </div>
       ) : (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-auto">
-          <table className="w-full text-left border-collapse min-w-[1100px]">
+          <table className="provider-list w-full text-left border-collapse xl:min-w-[1050px]">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200">
                 <th className="px-5 py-4 text-[10px] font-bold uppercase tracking-widest text-slate-400">Tipo</th>
@@ -777,7 +777,8 @@ export default function Providers() {
                   >
                     <td className="px-5 py-4 text-xs font-bold uppercase tracking-widest text-slate-400">{provider.type === 'empresa' ? 'Empresa' : 'Persona'}</td>
                     <td className="px-5 py-4">
-                      <div className="text-sm font-bold text-slate-900">{providerDisplayName(provider)}</div>
+                      <button type="button" onClick={event => { event.stopPropagation(); openProviderDetail(provider); }}
+                        className="text-left text-sm font-bold text-slate-900 hover:underline">{providerDisplayName(provider)}</button>
                       <div className="text-[10px] text-slate-400 font-medium">{provider.source === 'provider_invite' ? 'Alta por link' : 'Carga interna'}</div>
                       <div className="mt-1 text-[11px] text-slate-500">{providerRegistrationLabel(provider)}</div>
                     </td>
@@ -786,20 +787,20 @@ export default function Providers() {
                     <td className="px-5 py-4 text-xs text-slate-500">{provider.category === 'Otra' ? `Otra: ${provider.categoryOther || '-'}` : provider.category || 'Sin categoría'}</td>
                     <td className="px-5 py-4 text-xs text-slate-500">
                       <div>{provider.email || provider.adminEmail || '-'}</div>
-                      <div className="text-slate-400">{provider.phone || '-'}</div>
+                      <div className="text-slate-500">{provider.phone || '-'}</div>
                     </td>
                     <td className="px-5 py-4 text-xs text-slate-500 max-w-[220px] truncate">{provider.address || '-'}</td>
                     <td className="px-5 py-4 text-xs text-slate-500">{provider.dietaryRestriction || '-'}</td>
                     {(canEditProviders || canDeleteProviders) && (
-                      <td className="px-5 py-4 text-right">
+                      <td className="px-5 py-4 text-right provider-actions">
                         <div className="flex justify-end gap-2">
                           {canEditProviders && (
-                            <button onClick={(event) => { event.stopPropagation(); setEditingProvider(provider); }} className="p-1 text-slate-300 hover:text-black transition-colors" title="Editar proveedor">
+                            <button onClick={(event) => { event.stopPropagation(); setEditingProvider(provider); }} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-black transition-colors" title="Editar proveedor">
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
                           )}
                           {canDeleteProviders && (
-                            <button onClick={(event) => { event.stopPropagation(); handleDeleteProvider(provider); }} className="p-1 text-slate-300 hover:text-red-500 transition-colors" title="Eliminar proveedor">
+                            <button onClick={(event) => { event.stopPropagation(); handleDeleteProvider(provider); }} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-red-500 transition-colors" title="Eliminar proveedor">
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           )}
@@ -816,7 +817,7 @@ export default function Providers() {
 
       <AnimatePresence>
         {showProviderInviteModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-[310] flex items-center justify-center p-2 sm:p-4">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -1036,9 +1037,9 @@ function ProviderManualModal({ saving, onClose, onSubmit }: { saving?: boolean; 
   const categories = type === 'empresa' ? COMPANY_PROVIDER_CATEGORIES : PRODUCTION_AREA_CATEGORIES;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[310] flex items-center justify-center p-2 sm:p-4">
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose} className="absolute inset-0 bg-white/80 backdrop-blur-md" />
-      <motion.div initial={{ opacity: 0, scale: 0.98 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.98 }} className="bg-white rounded-xl w-full max-w-2xl max-h-[90vh] overflow-auto p-8 relative z-10 border border-slate-200 shadow-2xl shadow-slate-200/50">
+      <motion.div initial={{ opacity: 0, scale: 0.98 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.98 }} className="bg-white rounded-xl w-full max-w-2xl max-h-[92dvh] overflow-auto p-4 sm:p-8 relative z-10 border border-slate-200 shadow-2xl shadow-slate-200/50">
         <div className="flex justify-between items-center mb-8 border-l-4 border-black pl-4">
           <h2 className="text-xs font-bold uppercase tracking-widest">Alta Manual de Proveedor</h2>
           <button onClick={onClose} className="text-slate-400 hover:text-black"><X className="w-4 h-4" /></button>
@@ -1341,9 +1342,9 @@ function ProviderEditModal({ saving, provider, onClose, onSubmit }: { saving?: b
   const [category, setCategory] = useState(provider.category || '');
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[310] flex items-center justify-center p-2 sm:p-4">
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose} className="absolute inset-0 bg-white/80 backdrop-blur-md" />
-      <motion.div initial={{ opacity: 0, scale: 0.98 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.98 }} className="bg-white rounded-xl w-full max-w-2xl max-h-[90vh] overflow-auto p-8 relative z-10 border border-slate-200 shadow-2xl shadow-slate-200/50">
+      <motion.div initial={{ opacity: 0, scale: 0.98 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.98 }} className="bg-white rounded-xl w-full max-w-2xl max-h-[92dvh] overflow-auto p-4 sm:p-8 relative z-10 border border-slate-200 shadow-2xl shadow-slate-200/50">
         <div className="flex justify-between items-center mb-8 border-l-4 border-black pl-4">
           <h2 className="text-xs font-bold uppercase tracking-widest">Editar Proveedor</h2>
           <button onClick={onClose} className="text-slate-400 hover:text-black"><X className="w-4 h-4" /></button>

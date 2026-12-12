@@ -6,6 +6,7 @@ export type ExpenseInvoiceDocument = {
   originalFileName?: string;
   url?: string;
   path?: string;
+  storageGeneration?: string;
   contentType?: string;
   size?: number;
   uploadedAt?: any;

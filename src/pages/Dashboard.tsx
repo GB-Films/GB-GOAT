@@ -12,7 +12,8 @@ import { cn } from '../lib/utils';
 import { useAuth } from '../context/AuthContext';
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd';
 import { normalizeEmail } from '../lib/identity';
-import { calculateProjectFinance, getItemTotal, getPaymentTotal, getStandaloneBudgetItems } from '../lib/projectFinance';
+import { providerFinanceRequest } from '../lib/providerFinance';
+import { calculateProjectFinance, operatingBudget } from '../lib/projectFinance';
 import { PROJECT_WORKFLOW_STATUSES as PROJECT_STATUSES, isArchivedProject } from '../lib/projects';
 import { PageHeader } from '../components/PageHeader';
 import { administrationAction, administrationActionLabel, localDateKey, normalizeProjectAdministration, type ProjectAdministrationRecord } from '../lib/projectAdministration';
@@ -20,35 +21,14 @@ import { administrationAction, administrationActionLabel, localDateKey, normaliz
 const DraggableComponent = Draggable as any;
 const DroppableComponent = Droppable as any;
 
-interface PayableLine {
-  id: string;
-  projectId: string;
-  projectName: string;
-  projectStatus: string;
-  area: string;
-  providerId?: string;
-  providerName?: string;
-  description?: string;
-  total: number;
-  paid: number;
-  debt: number;
-  source: 'area' | 'budget';
-}
-
 interface ProjectFinance {
   id: string;
   name: string;
   status: string;
   clientName?: string;
-  budgetTotal: number;
-  committedBudget: number;
-  spent: number;
-  paid: number;
   debt: number;
   usagePercent: number;
   overBudget: number;
-  unpaidLines: number;
-  payableLines: PayableLine[];
   createdAt?: any;
   shootingDate?: any;
   location?: string;
@@ -111,63 +91,17 @@ const getOperationalFlags = (project: ProjectFinance) => {
   return flags;
 };
 
-const buildProjectFinance = (project: any, budgetItems: any[], areaExpenses: any[]): ProjectFinance => {
-  const standaloneBudgetItems = getStandaloneBudgetItems(project, budgetItems);
-  const finance = calculateProjectFinance(project, budgetItems, areaExpenses);
-
-  const payableLines: PayableLine[] = [
-    ...areaExpenses.map((item) => {
-      const total = getItemTotal(item);
-      const paid = getPaymentTotal(item);
-      return {
-        id: item.id,
-        projectId: project.id,
-        projectName: project.name || 'Sin nombre',
-        projectStatus: project.status || 'Presupuesto',
-        area: item.area || 'Sin area',
-        providerId: item.providerId,
-        providerName: item.providerName,
-        description: item.description,
-        total,
-        paid,
-        debt: Math.max(0, total - paid),
-        source: 'area' as const,
-      };
-    }),
-    ...standaloneBudgetItems.map((item) => {
-      const total = getItemTotal(item);
-      const paid = getPaymentTotal(item);
-      return {
-        id: item.id,
-        projectId: project.id,
-        projectName: project.name || 'Sin nombre',
-        projectStatus: project.status || 'Presupuesto',
-        area: item.area || 'Sin area',
-        providerId: item.providerId,
-        providerName: item.providerName,
-        description: item.description,
-        total,
-        paid,
-        debt: Math.max(0, total - paid),
-        source: 'budget' as const,
-      };
-    }),
-  ];
-
+type Totals = { spent: number; committedBudget: number; debt: number };
+const projectCard = (project: any, totals: Totals): ProjectFinance => {
+  const budgetTotal = operatingBudget(project, totals.committedBudget);
   return {
     id: project.id,
     name: project.name || 'Sin nombre',
     status: project.status || 'Presupuesto',
     clientName: project.clientName,
-    budgetTotal: finance.budgetTotal,
-    committedBudget: finance.committedBudget,
-    spent: finance.spent,
-    paid: finance.paid,
-    debt: finance.debt,
-    usagePercent: Math.round(finance.usagePercent),
-    overBudget: finance.overBudget,
-    unpaidLines: finance.unpaidLines,
-    payableLines,
+    debt: totals.debt,
+    usagePercent: budgetTotal > 0 ? Math.round(totals.spent / budgetTotal * 100) : 0,
+    overBudget: Math.max(0, totals.spent - budgetTotal),
     createdAt: project.createdAt,
     shootingDate: project.shootingDate,
     location: project.location,
@@ -211,6 +145,7 @@ export default function Dashboard() {
       try {
         const pq = dashboardProjectsQuery(db, { uid, email, isAdmin: role === 'admin' });
 
+        const batches = new Map<string, Promise<Map<string, Totals>>>();
         await loadDashboardData({
           loadProjects: async () => {
             if (role !== 'admin') return sortDashboardProjects((await readProjectSummaries()).filter(project => !isArchivedProject(project)));
@@ -222,23 +157,31 @@ export default function Dashboard() {
           },
           onProjects: (projectsData) => {
             if (cancelled) return;
-            setProjects(projectsData.map((project) => ({ ...buildProjectFinance(project, [], []), financeStatus: 'pending' })));
+            setProjects(projectsData.map((project) => ({
+              ...projectCard(project, { spent: 0, debt: 0, committedBudget: 0 }), financeStatus: 'pending',
+            })));
+            if (role === 'admin') {
+              for (let offset = 0; offset < projectsData.length; offset += 50) {
+                const projectIds = projectsData.slice(offset, offset + 50).map(row => row.id);
+                const batch = providerFinanceRequest({ action: 'dashboardTotals', projectIds, refresh: reloadKey > 0 })
+                  .then(data => {
+                    const { results } = data as { results: Array<Totals & { projectId: string }> };
+                    return new Map<string, Totals>(results.filter(row =>
+                      [row.spent, row.committedBudget, row.debt].every(Number.isFinite)).map(row => [row.projectId, row]));
+                  });
+                projectIds.forEach(projectId => batches.set(projectId, batch));
+              }
+            }
             setLoading(false);
           },
           loadFinance: async (project) => {
             if (role !== 'admin') {
               const scoped = await readScopedProject(project.id, 'resumen');
-              return buildProjectFinance(scoped.project, scoped.budgetItems, scoped.areaExpenses);
+              return projectCard(scoped.project, calculateProjectFinance(scoped.project, scoped.budgetItems, scoped.areaExpenses));
             }
-            const [budgetSnap, expensesSnap] = await Promise.all([
-              getDocs(collection(db, 'projects', project.id, 'budgetItems')),
-              getDocs(collection(db, 'projects', project.id, 'areaExpenses')),
-            ]);
-
-            const budgetItems = budgetSnap.docs.map((itemDoc) => ({ id: itemDoc.id, ...itemDoc.data() }));
-            const areaExpenses = expensesSnap.docs.map((itemDoc) => ({ id: itemDoc.id, ...itemDoc.data() }));
-
-            return buildProjectFinance(project, budgetItems, areaExpenses);
+            const totals = (await batches.get(project.id))?.get(project.id);
+            if (!totals) throw new Error('No se pudieron verificar los totales del proyecto.');
+            return projectCard(project, totals);
           },
           onFinance: (project, finance) => {
             if (cancelled) return;
