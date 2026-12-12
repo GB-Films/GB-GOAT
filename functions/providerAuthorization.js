@@ -1,6 +1,6 @@
 const { fail } = require("./providerPortalModel");
 const { THIRD_PARTY_VERSIONS, thirdPartyIsCurrent } = require('./providerThirdPartyDeclaration');
-function authorizedParty(record, declaration, now = new Date()) {
+function authorizedParty(record, declaration, now = new Date(), { allowDirectInvoice = false } = {}) {
   if (!THIRD_PARTY_VERSIONS.includes(declaration?.content?.termsVersion)) fail('Actualizá la autorización con el emisor, CUIT y cuenta del titular de la factura antes de registrar operaciones nuevas.');
   const role =
     record.kind === "invoice"
@@ -38,7 +38,7 @@ function authorizedParty(record, declaration, now = new Date()) {
   if (declaration.content.party.holderCuit !== declaration.content.party.cuit) fail('El emisor y el titular de la cuenta deben corresponder al mismo CUIT.');
   if (role === 'payment' && (record.method !== 'transfer' || record.account !== (declaration.content.party.cbu || declaration.content.party.alias)
     || record.payeeCuit !== declaration.content.party.cuit || !declaration.effectiveRoles.includes('invoice')
-    || record.allocations.some(a => !a.invoiceId))) fail('El pago debe vincular la factura del emisor declarado y utilizar su cuenta y CUIT autorizados.');
+    || !allowDirectInvoice && record.allocations.some(a => !a.invoiceId))) fail('El pago debe vincular la factura del emisor declarado y utilizar su cuenta y CUIT autorizados.');
   return {
     declarationId: record.thirdPartyAuthorizationId,
     role,

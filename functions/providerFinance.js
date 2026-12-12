@@ -10,6 +10,7 @@ const { distinctInvoiceExpenseCount } = require('./providerInvoiceMetadata');
 const { createRemoveExpenseInvoiceFile } = require('./removeExpenseInvoiceFile');
 const { parseAiInvoiceIntake, resolveAiInvoiceExpense } = require('./aiInvoiceIntake');
 const { activeRecordAllocations } = require('./providerFinanceAllocations');
+const { readDirectPaymentInvoice } = require('./directPaymentInvoice');
 const { createDeleteUnpaidAreaExpense } = require('./deleteUnpaidAreaExpense');
 const { createDetachProviderInvite } = require('./detachProviderInvite');
 const { createProjectScopedReads, scopedCashMovement, canReadRecordOriginal } = require('./projectScopedReads');
@@ -98,7 +99,7 @@ function normalizeRecord(input, intake = null) {
   return result;
 }
 
-function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, bucketName, readMetadata, inspectUpload, verifyPaymentReceipt, clock=()=>new Date() }) {
+function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, bucketName, readMetadata, inspectUpload, verifyPaymentReceipt, invoiceStorage, clock=()=>new Date() }) {
   const readProject = createProjectScopedReads({ db, readFile, bucketName, readMetadata, timestamp });
   const { readProductionProviderDirectory } = require('./productionProviderDirectory');
   const editAreaExpense = require('./scopedAreaExpenseEdits').createScopedAreaExpenseEdits({ db, inspectUpload });
@@ -311,9 +312,12 @@ function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, buc
     const fingerprint = createHash('sha256').update(JSON.stringify({ ...record,
       ...(intake ? { aiIntake: intake, aiActor: actor } : {}), filePath: input.file?.path || '' })).digest('hex');
     // Uploads are immutable once committed. Only the caller's staging path is accepted.
-    const requiresFileHash = record.documentOnly === true || Boolean(intake);
+    const authorizedPayment = record.kind === 'payment' && Boolean(record.thirdPartyAuthorizationId);
+    if (authorizedPayment && request.auth.token.email_verified !== true) deny();
+    const requiresFileHash = record.documentOnly === true || Boolean(intake) || authorizedPayment;
     const file = input.file ? await verifyFile(record.providerId, recordId, input.file, { hash: requiresFileHash }) : null;
     if (record.kind !== 'payment' && !file) fail('Adjuntá el documento original.');
+    if (authorizedPayment && !file) fail('Adjuntá el comprobante de la transferencia.');
     if (requiresFileHash && !/^[a-f0-9]{64}$/.test(file?.sha256 || '')) fail('No se pudo verificar el archivo original.');
     if (record.documentOnly) record.title = file.fileName;
     const documentKeyRef = record.documentOnly ? db.doc(`providerDocumentKeys/${createHash('sha256').update([record.providerId, record.kind, file.sha256].join('|')).digest('hex')}`) : null;
@@ -334,7 +338,7 @@ function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, buc
       if (record.thirdPartyAuthorizationId && provider.data().type !== 'persona') fail('Sólo personas físicas pueden usar autorizaciones de terceros para operaciones nuevas.');
       const authority=record.thirdPartyAuthorizationId?(await tx.get(db.doc(`providerPortalDeclarations/${record.thirdPartyAuthorizationId}`))).data():null;
       if (record.documentOnly && authority) Object.assign(record, { issuerName: text(authority.content?.party?.name), issuerCuit: text(authority.content?.party?.cuit) });
-      const authorization=record.thirdPartyAuthorizationId?authorizedParty(record,authority,clock()):null;
+      const authorization=record.thirdPartyAuthorizationId?authorizedParty(record, authority, clock(), { allowDirectInvoice: authorizedPayment }) : null;
       const previousDocument = documentKeyRef ? await tx.get(documentKeyRef) : null;
       if (previousDocument?.exists) {
         const original = await tx.get(db.doc(`providerFinancialRecords/${previousDocument.data().recordId}`));
@@ -345,6 +349,14 @@ function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, buc
       if (fiscal?.exists) {
         const original = await tx.get(db.doc(`providerFinancialRecords/${fiscal.data().recordId}`));
         if (original.data()?.status !== 'cancelled') fail('Esta factura ya está registrada. Buscala en la ficha antes de volver a cargarla.');
+      }
+      const directFiscalRef = fiscalRef ? db.doc(`expenseInvoicePdfApplications/${record.fiscalKey}`) : null;
+      if (directFiscalRef && (await tx.get(directFiscalRef)).data()?.usedForPayment === true) fail('Esta factura ya está vinculada como original de un gasto.');
+      const receiptKeyRef = authorizedPayment ? db.doc(`providerPaymentKeys/receipt-${file.sha256}`) : null;
+      if (receiptKeyRef) {
+        const priorReceipt = (await tx.get(receiptKeyRef)).data();
+        if (priorReceipt && (await tx.get(db.doc(`providerFinancialRecords/${priorReceipt.recordId}`))).data()?.status !== 'cancelled')
+          fail('Este comprobante de pago ya está registrado.');
       }
       const paymentKeyRef = record.paymentKey ? db.doc(`providerPaymentKeys/${record.paymentKey}`) : null;
       const previousPayment = paymentKeyRef ? await tx.get(paymentKeyRef) : null;
@@ -386,12 +398,25 @@ function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, buc
         }
         return { ...allocation, area: text(expense.area), projectName: text(project.name), projectCode: text(project.projectCode), description: text(expense.description) };
       });
+      let directInvoice;
+      if (authorizedPayment && allocations.some(row => !row.invoiceId)) {
+        if (allocations.length !== 1) fail('Para usar la factura adjunta, registrá el pago de esa fila por separado.');
+        const expense = rows[0].data();
+        const allocation = allocations[0];
+        directInvoice = await readDirectPaymentInvoice({ db, tx, expense, allocation, authorization,
+          invoiceStorage, priorPaidCents: paid(expense) });
+        allocation.directInvoice = directInvoice.evidence;
+      }
+      if (directInvoice) tx.set(directInvoice.sourceRef, { workKey: key(allocations[0]),
+        invoiceId: directInvoice.evidence.id, path: directInvoice.evidence.path,
+        generation: directInvoice.evidence.generation, usedForPayment: true, updatedAt: now }, { merge: true });
       allocations.forEach((allocation, index) => {
         const expense = planned?.expense || rows[index].data();
         const updates = { updatedAt: now };
         if (record.kind === 'payment') {
           const payment = {
             id: `shared-${recordId}`, sharedRecordId: recordId, ...(authorization?{thirdPartyAuthorizationId:record.thirdPartyAuthorizationId}:{}), amount: allocation.amountCents / 100,
+            ...(allocation.directInvoice ? { directInvoicePath: allocation.directInvoice.path } : {}),
             date: record.date, detail: `${record.notes || 'Pago compartido'} · Destinatario: ${record.payeeName}`,
             method: 'otro', type: 'partial', createdBy: actor.uid, createdByEmail: actor.email,
           };
@@ -440,6 +465,7 @@ function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, buc
         ...projectIndex({ ...(snapshot.data()?.records || {}), [recordId]: allocations.filter(row => row.projectId === snapshot.id).map(row => ({ area: row.area, collectionName: row.collectionName })) }), updatedAt: now,
       }));
       if (fiscalRef) tx.set(fiscalRef, { recordId, previousRecordId: fiscal?.data()?.recordId || '', createdAt: now });
+      if (receiptKeyRef) tx.set(receiptKeyRef, { recordId, createdAt: now });
       if (paymentKeyRef) tx.set(paymentKeyRef, { recordId, previousRecordId: previousPayment?.data()?.recordId || '', createdAt: now });
       if (documentKeyRef) tx.set(documentKeyRef, { recordId, previousRecordId: previousDocument?.data()?.recordId || '', createdAt: now });
       return response(saved, 'active');

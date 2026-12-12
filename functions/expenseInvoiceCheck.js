@@ -171,4 +171,4 @@ function createExpenseInvoiceCheck({ db, inspectFile, downloadFile, timestamp, r
   };
 }
 
-module.exports = { createExpenseInvoiceCheck };
+module.exports = { boundObject, createExpenseInvoiceCheck };

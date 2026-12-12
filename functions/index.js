@@ -13,9 +13,28 @@ setGlobalOptions({ region: 'us-central1', maxInstances: 5, memory: '256MiB' });
 admin.initializeApp();
 
 const db = admin.firestore();
+const invoiceStorage = {
+  inspectFile: async path => {
+    try {
+      return (await admin.storage().bucket().file(path).getMetadata())[0];
+    } catch (error) {
+      if (Number(error.code) === 404) return null;
+      throw error;
+    }
+  },
+  downloadFile: async (path, generation) => {
+    try {
+      return (await admin.storage().bucket().file(path, { generation }).download())[0];
+    } catch (error) {
+      if (Number(error.code) === 404) return null;
+      throw error;
+    }
+  },
+};
 exports.createCashSubdelivery = require('./cashSubdeliveryEntrypoint').createCashSubdelivery;
 exports.manageProviderFinance = onCall({ timeoutSeconds: 60, maxInstances: 2 }, createProviderFinanceHandler({
   db,
+  invoiceStorage,
   timestamp: () => admin.firestore.FieldValue.serverTimestamp(),
   bucketName: () => admin.storage().bucket().name,
   readMetadata: async path => (await admin.storage().bucket().file(path).getMetadata())[0].metadata,
@@ -77,22 +96,7 @@ exports.importCrmProject = onRequest({
 const checkExpenseInvoice = require('./expenseInvoiceCheck').createExpenseInvoiceCheck({
   db,
   timestamp: () => admin.firestore.FieldValue.serverTimestamp(),
-  inspectFile: async path => {
-    try {
-      return (await admin.storage().bucket().file(path).getMetadata())[0];
-    } catch (error) {
-      if (Number(error.code) === 404) return null;
-      throw error;
-    }
-  },
-  downloadFile: async (path, generation) => {
-    try {
-      return (await admin.storage().bucket().file(path, { generation }).download())[0];
-    } catch (error) {
-      if (Number(error.code) === 404) return null;
-      throw error;
-    }
-  },
+  ...invoiceStorage,
 });
 function reviewExpenseInvoices(collectionName) {
   return onDocumentWritten({

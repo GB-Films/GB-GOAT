@@ -222,6 +222,8 @@ try {
   await db.doc('projects/document-scope').update({ collaboratorEmails: [] });
   await db.doc('projects/document-scope/collaborators/editor@example.test').delete();
   await assert.rejects(scopedEditor({ action: 'download', id: 'scope-payment', projectId: 'document-scope', collectionName: 'areaExpenses', itemId: 'row' }), /acceso/);
+  const { testDirectThirdPartyPayment } = await import('./directThirdPartyPayment.flow.mjs');
+  await testDirectThirdPartyPayment({ db, admin, request, createProviderFinanceHandler });
   const { testOwnPaymentCorrections } = await import('./ownPaymentCorrection.flow.mjs');
   const { paymentCorrectionSnapshot } = require('../functions/paymentCorrectionSnapshot');
   const { hash } = require('../functions/providerPortalModel');

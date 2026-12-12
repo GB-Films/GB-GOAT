@@ -5,6 +5,8 @@ export type PayableProviderLine = {
   description: string; debt: number;
 };
 
+export type PaymentExpenseTarget = Pick<PayableProviderLine, 'projectId' | 'collectionName' | 'expenseId'>;
+
 export function payableProviderLines(lines: PayableProviderLine[]) {
   return lines.filter(line => line.expenseId && line.collectionName
     && Number.isFinite(line.debt) && moneyCents(line.debt) > 0);
