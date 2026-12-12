@@ -578,7 +578,7 @@ try {
     db,
     clock: () => new Date("2026-10-26T19:00Z"),
     timestamp: () => admin.firestore.FieldValue.serverTimestamp(),
-    verifyFile: async (_provider, _id, file) => file || null,
+    verifyFile: async (_provider, _id, file, options) => options.hash ? { ...file, sha256: "b".repeat(64) } : file,
     readFile: async () => "",
   });
   const actualPayment = {
@@ -595,6 +595,7 @@ try {
     account: savedParty.cbu,
     payeeCuit: "20333333334",
     reference: "test-authorized",
+    file: { path: "test-transfer", fileName: "transfer.pdf" },
     thirdPartyAuthorizationId: third.id,
     allocations: [
       {
@@ -615,6 +616,8 @@ try {
     await assert.rejects(finance(request('admin', 'admin@example.test', { ...actualPayment, id: 'blocked-payment', ...fields })));
     assert.equal((await db.doc('providerFinancialRecords/blocked-payment').get()).exists, false);
   }
+  await assert.rejects(finance(request("admin", "admin@example.test", { ...actualPayment, file: null })),
+    /comprobante de la transferencia/);
   await finance(request("admin", "admin@example.test", actualPayment));
   assert.equal(
     (await db.doc("providerFinancialRecords/authorised-payment").get()).data()
