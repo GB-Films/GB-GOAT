@@ -9,7 +9,7 @@ import {
   signInWithCustomToken,
 } from "firebase/auth";
 import { auth } from "./firebase";
-import { personalSignatureFields } from "./portalSigning";
+import { fullSigningRoute, personalSignatureFields } from "./portalSigning";
 import { registrationNeedsVerification, registrationProblem } from './providerRegistrationFlow';
 
 export async function portalRequest(
@@ -88,6 +88,7 @@ export async function signPortalDocument(
 ) {
   const actor = auth.currentUser;
   if (!actor) throw Error("Iniciá sesión.");
+  if (fullSigningRoute(doc, actor.email || '')) throw Error('Revisá todos los campos en GB Sign para confirmar la firma.');
   const fields = personalSignatureFields(doc.signatureFields, actor.email || "");
   const field = fields.find(f => f.id === input.fieldId);
   if (!doc.signed && !field)

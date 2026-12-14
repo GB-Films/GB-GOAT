@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { pollVisibleSignatures } from '../../lib/portalSigning';
 import { downloadPortalFile, portalAdminRequest } from '../../lib/providerPortal';
 import type { CatalogDocument, DocumentCategory } from '../../lib/projectDocumentCatalog';
 import { ProjectContractDialog } from './ProjectContractDialog';
@@ -35,9 +36,8 @@ export function ProjectSigning({ projectId, category = 'contratos', search = '',
         if (initial && generation.current === current && readVersion.current === version) setBusy(null);
       }
     }
-    void load(true);
-    const timer = window.setInterval(() => void load(), 30000);
-    return () => { generation.current += 1; window.clearInterval(timer); };
+    const stop = pollVisibleSignatures(document, window, load);
+    return () => { generation.current += 1; stop(); };
   }, [projectId]);
 
   async function refresh() {

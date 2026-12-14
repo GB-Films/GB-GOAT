@@ -4,9 +4,43 @@ import test from "node:test";
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { JSDOM } from 'jsdom';
-import { normalizeSigningDni, personalSignatureFields, signingFailure, signingFieldChoice, signingNextStep, type PortalSignatureInput } from "./portalSigning";
+import { fullSigningRoute, pollVisibleSignatures, normalizeSigningDni, personalSignatureFields, signingFailure, signingFieldChoice, signingNextStep, type PortalSignatureInput } from "./portalSigning";
 
 const field = { id: "mine", signerEmail: "PERSONA@example.com", page: 2, x: .2, y: .7, w: .4, h: .12 };
+test('private copies open only the assigned GB Sign request and simple flows stay native', () => {
+  const doc = { projectId:'project', documentId:'copy_123', id:'project_copy_123_persona_example_com',
+    signatureFields:[field,{...field,id:'right',x:.6}] };
+  const email = 'persona@example.com';
+  assert.equal(fullSigningRoute(doc,email)?.url,'https://gb-films.github.io/GB-Sign/#/sign/'+doc.id);
+  for (const declarationKind of ['cash_receipt','third_party','representation',undefined]) {
+    const simple = {...doc,declarationKind,signatureFields:[field]};
+    assert.equal(fullSigningRoute(simple,email),null);
+  }
+  const text = {...field,id:'address',kind:'address'};
+  assert.ok(fullSigningRoute({...doc,signatureFields:[field,text]},email)?.url);
+  assert.equal(fullSigningRoute(doc,'other@example.com')?.url,'');
+  assert.equal(fullSigningRoute({...doc,id:'https://example.test/'},email)?.url,'');
+  assert.equal(fullSigningRoute({...doc,signatureFields:[field,{...text,signerEmail:'other@example.test'}]},email)?.url,'');
+});
+test('signature polling pauses while hidden, refreshes on return and cleans up', () => {
+  const {window} = new JSDOM('');
+  const calls:boolean[]=[];
+  let tick!:()=>void;
+  let stopped = false;
+  const timer = {setInterval(fn:()=>void,ms:number){tick=fn;assert.equal(ms,30000);return 12},
+    clearInterval(id:number){stopped=id===12}} as unknown as Window;
+  const visible = (show:boolean) => {
+    Object.defineProperty(window.document,'hidden',{value:!show,configurable:true});
+    window.document.dispatchEvent(new window.Event('visibilitychange'));
+  };
+  visible(false);
+  const stop = pollVisibleSignatures(window.document,timer,initial=>calls.push(initial));
+  tick(); assert.deepEqual(calls,[]);
+  visible(true);tick();visible(false);tick();visible(true);
+  stop();visible(true);
+  assert.deepEqual(calls,[true,false,false]);assert.ok(stopped);
+  window.close();
+});
 test("only the current signer's real fields are selectable, without changing stored geometry", () => {
   const fields = [field, { ...field, id: "foreign", signerEmail: "other@example.com" }];
   assert.deepEqual(personalSignatureFields(fields, " persona@example.com "), [field]);

@@ -1,3 +1,33 @@
+export function pollVisibleSignatures(page: Document, timer: Window, load: (initial: boolean) => void) {
+  let first = true;
+  function refreshVisible() {
+    if (page.hidden) return;
+    load(first);
+    first = false;
+  }
+  refreshVisible();
+  const id = timer.setInterval(refreshVisible, 30000);
+  page.addEventListener('visibilitychange', refreshVisible);
+  return () => {
+    timer.clearInterval(id);
+    page.removeEventListener('visibilitychange', refreshVisible);
+  };
+}
+
+// listDocuments returns only the locations assigned to the authenticated address.
+// An invalid assignment must never fall back to a one-field signature.
+export function fullSigningRoute(doc: { id?: string; projectId?: string; documentId?: string; signatureFields?: unknown }, email: string) {
+  const fields = doc.signatureFields;
+  if (!Array.isArray(fields) || !fields.length ||
+      (fields.length === 1 && (!fields[0]?.kind || fields[0].kind === 'signature'))) return null;
+  const normalized = email.trim().toLowerCase();
+  const validId = (id?: string) => !!id && /^[A-Za-z0-9_-]{6,160}$/.test(id);
+  const key = [doc.projectId, doc.documentId, normalized.replace(/[^a-z0-9]/g, '_')].join('_');
+  if (!validId(doc.projectId) || !validId(doc.documentId) || doc.id !== key ||
+      personalSignatureFields(fields, normalized).length !== fields.length) return { url: '' };
+  return { url: 'https://gb-films.github.io/GB-Sign/#/sign/' + encodeURIComponent(key) };
+}
+
 export type PortalSignatureField = {
   id: string;
   signerEmail: string;
