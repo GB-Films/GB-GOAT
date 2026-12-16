@@ -1,3 +1,5 @@
+import { GeneralCashBook } from '../components/GeneralCashBook';
+import { canAccessGeneralCash } from '../lib/generalCashAccess';
 import { ProviderDetailModal } from '../components/ProviderDetailModal';
 import { loadProviderDetail } from '../lib/providerDetail';
 import { readProductionProviderDetail, readProductionProviderDirectory } from '../lib/projectScopedData';
@@ -132,7 +134,7 @@ export default function Providers() {
   const [cancellingInviteToken, setCancellingInviteToken] = useState('');
   const [detachingInviteToken, setDetachingInviteToken] = useState('');
   const [savingProvider, setSavingProvider] = useState(false);
-  const { profile } = useAuth();
+  const { profile, user } = useAuth();
   const [searchTerm, setSearchTerm] = useState('');
   const [providerOrder, setProviderOrder] = useState<ProviderSortOrder>('updated-desc');
   const canDeleteProviders = profile?.role === 'admin';
@@ -669,6 +671,7 @@ export default function Providers() {
         </>}
       />
 
+      {profile?.role === 'admin' && canAccessGeneralCash(user?.email) && <GeneralCashBook key={user?.uid}/>}
       {showDataExport && canEditProviders && <ProviderDataExportDialog providers={providers} initialOrder={providerOrder === 'updated-desc' ? 'name' : providerOrder} onClose={() => setShowDataExport(false)} onExport={async (selected, format, order) => { const { downloadProviderData } = await import('../lib/providerDataWorkbook'); await downloadProviderData(selected, format, order); }} />}
 
       {false && generatedInviteLink && (

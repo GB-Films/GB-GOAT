@@ -1,6 +1,6 @@
 type SigningDocument = {
   id: string; documentId?: string; projectId?: string; projectName?: string; providerId?: string;
-  signed?: boolean; status?: string; declarationKind?: string; declarationVersion?: string; goatProjectId?: string;
+  signed?: boolean; status?: string; declarationKind?: string; declarationVersion?: string; goatProjectId?: string; generalCash?: boolean;
 };
 const inactive = new Set(['cancelled', 'revoked', 'replaced', 'rejected', 'applied', 'active', 'completed', 'signed']);
 export function portalDocumentCategory(doc: SigningDocument) {
@@ -11,7 +11,7 @@ export function groupPortalDocumentsByProject<T extends SigningDocument>(documen
   for (const doc of documents) {
     const declaration = doc.declarationKind && doc.declarationKind !== 'cash_receipt';
     const project = doc.goatProjectId || doc.projectId;
-    const key = declaration ? 'declarations' : project ? `project:${project}` : `unassigned:${doc.id}`;
+    const key = doc.generalCash ? 'general-cash' : declaration ? 'declarations' : project ? `project:${project}` : `unassigned:${doc.id}`;
     const name = declaration ? 'Datos y autorizaciones' : doc.projectName?.trim() || '';
     if (!groups.has(key)) groups.set(key, { key, name, documents: [] });
     const group = groups.get(key)!;

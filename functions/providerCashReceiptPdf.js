@@ -47,7 +47,12 @@ async function cashReceiptPdf(receipt) {
     if (row) draw();
   }
   const field = (label, value) => { line(label.toUpperCase(), true, 8); line(value || 'Sin informar', false, 11); y -= 5; };
-  if (!grouped) {
+  const general = c.version === 'general-cash-v1';
+  if (general) {
+    field('Caja General · Sin proyecto', c.category + (c.period ? ' · Período ' + c.period : ''));
+    field('Concepto', p.concept);
+    field('Referencia de caja', c.reference);
+  } else if (!grouped) {
     field('Proyecto', c.projectName);
     field('Concepto / trabajo', p.concept || p.detail);
   }
@@ -62,21 +67,22 @@ async function cashReceiptPdf(receipt) {
     line(`Dólares estadounidenses: USD ${money(c.parts.usdCents)}`, true, 12);
     line(`Cotización declarada: ARS ${c.parts.rate.toLocaleString('es-AR', { maximumFractionDigits: 6 })} por USD 1`);
   }
-  line(`${grouped ? 'Equivalente registrado' : 'Importe del pago registrado en el proyecto'}: ARS ${money(p.amountCents)}`);
+  line(`${grouped || general ? 'Equivalente registrado' : 'Importe del pago registrado en el proyecto'}: ARS ${money(p.amountCents)}`);
   if (grouped) {
     y -= 8; line('APLICACIONES POR PROYECTO', true, 12);
     for (const app of c.applications) {
       line(`${app.projectName} · ${app.kind === 'reimbursement' ? 'Reintegro' : 'Pago directo'} · ARS ${money(app.amountCents)}`, true);
       line(app.concept);
     }
-  } else line(p.paymentType === 'partial' ? 'Imputación: pago parcial del trabajo indicado.' : 'Imputación: pago del trabajo indicado.');
+  } else if (!general) line(p.paymentType === 'partial' ? 'Imputación: pago parcial del trabajo indicado.' : 'Imputación: pago del trabajo indicado.');
   if (p.detail) { y -= 8; field('Detalle del pago', p.detail); }
   y -= 8;
   line('CONSTANCIA DE RECEPCIÓN', true);
-  line(grouped
+  if (general) line('Confirmo que recibí de Gran Berta S.R.L. el efectivo detallado por el concepto indicado. Esta constancia se limita a esta entrega.');
+  else line(grouped
     ? 'Confirmo que recibí de Gran Berta S.R.L. el efectivo detallado, por las aplicaciones de este recibo, con mi cuenta verificada.'
     : 'Declaro que recibí en efectivo los importes y monedas detallados arriba, por el concepto y proyecto indicados. Al firmar confirmo esta recepción con mi cuenta verificada.');
-  line(grouped
+  if (!general) line(grouped
     ? 'La constancia acredita esta entrega. No implica conformidad con otros pagos ni renuncia de derechos.'
     : 'Esta constancia corresponde al pago identificado; no reemplaza la factura del servicio ni implica recepción de otros importes.');
   const issued = c.preparedAt.slice(0, 10).split('-').reverse().join('/');

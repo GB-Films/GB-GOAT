@@ -74,6 +74,7 @@ function createCashReceiptService({ db, sign, timestamp, clock = () => new Date(
       projectName: text(access.project.name, 200), providerName: name(provider) };
   }
   async function current(record, tx) {
+    if (record.generalCashId) return require('./generalCashReceipts').generalCurrent(db, record, tx);
     if (record.deliveryId) return require('./groupedCashDelivery').groupedDeliveryCurrent(db, record, tx);
     try {
       const read = path => tx ? tx.get(db.doc(path)) : db.doc(path).get();
@@ -165,6 +166,7 @@ function createCashReceiptService({ db, sign, timestamp, clock = () => new Date(
       if (['cashReceiptFile', 'cancelCashReceipt'].includes(input.action)) {
         const ref = db.doc(`providerCashReceipts/${id(input.receiptId)}`), record = (await ref.get()).data();
         if (!record) fail('Recibo inexistente.');
+        if (record.generalCashId) deny();
         if (record.deliveryId) {
           const delivery = await require('./groupedCashDelivery').createGroupedCashDelivery({ db, timestamp }).load(actor, record.deliveryId);
           if (delivery.cashAccount === 'personal' && delivery.requestedBy.email !== actor.email) deny();
@@ -206,7 +208,7 @@ function createCashReceiptService({ db, sign, timestamp, clock = () => new Date(
         const ref = db.doc(`providerCashReceipts/${receiptId}`);
         const [snap, member] = await Promise.all([tx.get(ref), tx.get(db.doc(`providerPortalUsers/${id(actor.uid)}/memberships/${providerId}`))]);
         const record = snap.data(), membership = member.data();
-        if (!record || record.providerId !== providerId || record.actor.email !== actor.email
+        if (!record || record.providerId !== providerId || record.actor.email !== actor.email || (record.generalCashId && record.actor.uid !== actor.uid)
           || membership?.status !== 'active' || membership.email !== actor.email) deny();
         await assertProviderPortalAllowed(db, providerId, tx);
         if (!['requested', 'pending_signature'].includes(record.status) || record.proof?.complete || !await current(record, tx)) {
@@ -215,7 +217,7 @@ function createCashReceiptService({ db, sign, timestamp, clock = () => new Date(
         if (record.difference?.message === message && record.difference?.actor.uid === actor.uid) return { status: record.status };
         const difference = { message, actor, at: timestamp() };
         tx.update(ref, { difference });
-        tx.create(db.collection(`projects/${record.scope.projectId}/activityLog`).doc(), {
+        tx.create(db.collection(record.generalCashId ? 'generalCashAudit' : `projects/${record.scope.projectId}/activityLog`).doc(), {
           action: 'cash_receipt_difference_reported', receiptId, actor, createdAt: timestamp(),
         });
         return { status: record.status };
@@ -223,8 +225,9 @@ function createCashReceiptService({ db, sign, timestamp, clock = () => new Date(
     },
     async complete(actor, input) {
       const ref = db.doc(`providerCashReceipts/${id(input.receiptId)}`), record = (await ref.get()).data();
-      if (!record || record.providerId !== input.providerId || record.actor.email !== actor.email) fail('Este recibo no fue asignado a tu cuenta.', 'permission-denied');
+      if (!record || record.providerId !== input.providerId || record.actor.email !== actor.email || (record.generalCashId && record.actor.uid !== actor.uid)) fail('Este recibo no fue asignado a tu cuenta.', 'permission-denied');
       if (['cancelled', 'replaced'].includes(record.status) || !await current(record)) fail('El pago o la solicitud cambió. Este recibo se conserva como antecedente; pedí uno nuevo.');
+      if (!record.signing) fail('La solicitud está en preparación. Pedí a administración que reintente la firma.');
       const proof = await sign.verify(record.signing, actor, record.contentHash);
       if (!proof.complete) return { status: 'pending_signature' };
       if (proof.signerDni !== record.content.signerDni) fail('El DNI de la firma no coincide con el recibo.');
@@ -244,7 +247,7 @@ function createCashReceiptService({ db, sign, timestamp, clock = () => new Date(
         }
         if (saved.proof?.complete) return;
         tx.update(ref, { status: 'signed', proof, signedAt: timestamp() });
-        tx.create(db.doc(`projects/${record.scope.projectId}/activityLog/${record.id}_signed`), { action: 'cash_receipt_signed', receiptId: record.id, signerEmail: actor.email, contentHash: record.contentHash, createdAt: timestamp() });
+        tx.create(db.doc(record.generalCashId ? `generalCashAudit/${record.id}_signed` : `projects/${record.scope.projectId}/activityLog/${record.id}_signed`), { action: 'cash_receipt_signed', receiptId: record.id, signerEmail: actor.email, contentHash: record.contentHash, createdAt: timestamp() });
       });
       return { status: 'signed' };
     },

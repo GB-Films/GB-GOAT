@@ -31,6 +31,7 @@ function createProviderPortalAdminHandler({
   clock = () => new Date(),
   findAccount,
   findAccountByUid,
+  generalCashRoster,
 }) {
   const thirdParties = createSignedThirdPartyService({ db, timestamp, clock, sign });
   const administrative = createProviderAdministrativeRecords({ db, timestamp });
@@ -59,6 +60,12 @@ function createProviderPortalAdminHandler({
     const global =
       ["admin", "ayudante_admin"].includes(user?.role) ||
       actor.email === "info@granbertafilms.com";
+    if (['generalCashBook', 'registerGeneralCash', 'retryGeneralCashReceipt', 'generalCashFile'].includes(input.action)) {
+      if (request.auth.token.firebase?.sign_in_provider !== 'google.com') deny();
+      return require('./generalCashReceipts').createGeneralCashReceipts({
+        db, timestamp, clock, sign, findAccount, roster: generalCashRoster,
+      })(actor, input);
+    }
     if (['groupedCashDeliveries', 'groupedCashBalance', 'registerGroupedCashDelivery', 'settledCashReceiptCandidates', 'requestSettledCashReceipt'].includes(input.action)) {
       if (actor.email !== 'info@granbertafilms.com' && (user?.role !== 'admin' || !hasTeamWorkAccess(user))) deny();
       return groupedCashReceipts.handle(actor, input);
