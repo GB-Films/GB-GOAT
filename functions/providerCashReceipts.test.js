@@ -38,6 +38,23 @@ test('a transient database failure is not interpreted as a replaced payment', as
   await assert.rejects(service.current({ scope: { projectId: 'test', collectionName: 'areaExpenses', itemId: 'test' } }), error => error === failure);
 });
 
+test('general cash receipt identifies the period and treasury reference without assigning a project', async () => {
+  const receipt = { id: 'general_example', contentHash: 'b'.repeat(64), actor: { email: 'persona@example.test' },
+    content: { version:'general-cash-v1', pdfLayoutVersion:CASH_RECEIPT_PDF_LAYOUT, preparedAt:'2026-12-16T15:00:00Z',
+      signerName:'Persona ficticia', signerDni:'12345678', provider:{name:'Persona ficticia', cuit:'20123456786'},
+      category:'Fijo mensual', period:'2026-11', reference:'MC-12345',
+      payment:{date:'2026-12-16', concept:'Honorarios generales', cashBoxLabel:'Caja General', amountCents:100000000},
+      parts:cashParts({ars:1000000,usd:0,rate:0},100000000) } };
+  const output=await cashReceiptPdf(receipt);
+  const pdf=await PDFDocument.load(output.bytes);
+  assert.equal(pdf.getPageCount(),1);
+  const stream=pdf.getPage(0).node.Contents().lookup(0, PDFRawStream);
+  const raw=Buffer.from(decodePDFRawStream(stream).decode()).toString('latin1');
+  const lines=[...raw.matchAll(/<([\dA-F]+)> Tj/g)].map(([,hex])=>Buffer.from(hex,'hex').toString('latin1'));
+  for (const text of ['Fijo mensual · Período 2026-11','16/12/2026','MC-12345','Honorarios generales','Pesos argentinos: ARS 1.000.000,00']) assert(lines.includes(text), text);
+  assert(!lines.some(line=>line.includes('en el proyecto') || line.includes('trabajo indicado') || line.includes('?')));
+  assert(output.bytes.equals((await cashReceiptPdf(receipt)).bytes));
+});
 test('new receipts print readable directions and keep verification details out of the body', async () => {
   const receipt = { id: 'fictitious-receipt', deliveryId: 'internal-delivery-id', contentHash: 'a'.repeat(64),
     actor: { email: 'proveedor@example.test' }, content: {

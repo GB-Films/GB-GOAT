@@ -5,7 +5,7 @@ import { needsPortalSignature, pendingPortalSignatureCount, portalDocumentCatego
 type ReceiptDocument = {
   id: string; documentId?: string; title?: string; projectName?: string; providerId?: string; cashReceiptId?: string;
   receiptDate?: string; receiptAmountCents?: number; receiptParts?: { arsCents: number; usdCents: number };
-  receiptDifferenceReported?: boolean;
+  receiptDifferenceReported?: boolean; generalCash?: boolean;
 };
 
 function receiptAmount(doc: ReceiptDocument) {
@@ -39,6 +39,7 @@ export function ProviderPendingSignatures({ documents, onOpen, onSign, onDiffere
         <div className="min-w-0 flex-1">
           <p className="font-semibold">Tenés un recibo en efectivo para firmar</p>
           <p className="mt-0.5 text-xs text-amber-900">
+            {doc.generalCash && <span className="block">{doc.title} · Sin proyecto</span>}
             {['Gran Berta S.R.L.', receiptAmount(doc), doc.receiptDate?.split('-').reverse().join('/')].filter(Boolean).join(' · ')}
           </p>
         </div>

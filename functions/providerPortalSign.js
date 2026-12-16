@@ -129,6 +129,7 @@ function createSignBridge(db) {
         cashReceipt = (await db.doc(`providerCashReceipts/${id(d.goatCashReceiptId)}`).get()).data();
         if (!cashReceipt || cashReceipt.actor.email !== actor.email || cashReceipt.providerId !== d.goatProviderId || cashReceipt.contentHash !== d.portalContentHash) return null;
         receiptCurrent = await createCashReceiptService({ db }).current(cashReceipt);
+        if (cashReceipt.generalCashId && (!receiptCurrent || cashReceipt.actor.uid !== actor.uid || !cashReceipt.signing)) return null;
         requiredDni = cashReceipt.content.signerDni;
         declarationKind = 'cash_receipt'; declarationVersion = cashReceipt.content.version; declarationStatus = cashReceipt.status;
       }
@@ -150,7 +151,7 @@ function createSignBridge(db) {
         documentId: r.docId,
         projectId: r.projectId,
         projectName: cashReceipt ? cashReceipt.content.projectName : text(r.projectName),
-        ...(cashReceipt ? { goatProjectId: cashReceipt.scope.projectId, cashReceiptId: cashReceipt.id,
+        ...(cashReceipt ? { ...(cashReceipt.generalCashId ? { generalCash: true } : { goatProjectId: cashReceipt.scope.projectId }), cashReceiptId: cashReceipt.id,
           receiptDate: cashReceipt.content.payment.date, receiptParts: cashReceipt.content.parts,
           receiptAmountCents: cashReceipt.content.payment.amountCents, receiptDifferenceReported: Boolean(cashReceipt.difference) } : {}),
         title: d.title || d.fileName,
@@ -188,6 +189,12 @@ function createSignBridge(db) {
     },
     async file(actor, documentId, artifact, scope) {
       const r = await assigned(actor, documentId, scope);
+      if (r.doc.goatCashReceiptId?.startsWith('general_')) {
+        const record = (await db.doc('providerCashReceipts/' + id(r.doc.goatCashReceiptId)).get()).data();
+        if (!record?.generalCashId || record.actor.uid !== actor.uid || record.actor.email !== actor.email
+          || record.signing?.docId !== documentId || record.contentHash !== r.doc.portalContentHash
+          || !await createCashReceiptService({ db }).current(record)) fail('El recibo no corresponde a tu cuenta.');
+      }
       const path =
         artifact === "original"
           ? r.doc.storagePath

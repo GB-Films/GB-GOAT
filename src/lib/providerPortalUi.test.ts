@@ -8,6 +8,12 @@ import { ProviderSigningGuide } from '../components/ProviderSigningGuide';
 import { ProviderProfileForm } from '../components/ProviderProfileForm';
 import { ProviderPortalDocuments } from '../components/ProviderPortalDocuments';
 
+test('el recibo general usa la bandeja de recibos y no se mezcla con una partida', () => {
+  const cash = {id:'a',projectId:'goat_portal_declarations',generalCash:true,projectName:'Caja General · Sin proyecto',declarationKind:'cash_receipt'};
+  assert.equal(pendingPortalSignatureCount([cash]),1);
+  const groups=groupPortalDocumentsByProject([cash,{...cash,id:'b',generalCash:false,goatProjectId:'p',projectName:'Proyecto'}]);
+  assert.deepEqual(groups.map(group=>group.name),['Caja General · Sin proyecto','Proyecto']);
+});
 const old = { id: 'old', kind: 'profile', owned: true, status: 'pending_review', signedAt: '2026-10-28T10:00:00Z', content: { changes: { dni: { before: '', after: '12345678', critical: true } } } };
 test('el contador incluye sólo firmas propias pendientes y deduplica solicitudes del mismo documento', () => {
   const doc = { id: 'request', projectId: 'p', documentId: 'd', status: 'pending', signed: false };

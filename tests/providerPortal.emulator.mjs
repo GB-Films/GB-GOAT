@@ -99,7 +99,7 @@ const authContext = (uid) =>
     email_verified: true,
   });
 async function signActual(declaration, signerEmail = "own@example.test", signerUid = "own") {
-  const entry = (await sign.list({ email: signerEmail })).find(
+  const entry = (await sign.list({ email: signerEmail, uid: signerUid })).find(
     (d) => d.documentId === declaration.id,
   );
   assert(entry);
@@ -149,7 +149,13 @@ async function signActual(declaration, signerEmail = "own@example.test", signerU
   });
 }
 try {
-  if (process.env.GOAT_PORTAL_TEST_SUITE === 'cash-receipts') {
+  const generalCash = async () => (await import('./generalCashReceipts.flow.mjs')).testGeneralCash({
+    db, deps, portal, request, signActual, env, assertFails, getDoc, setDoc, doc, createProviderPortalAdminHandler,
+  });
+  if (process.env.GOAT_PORTAL_TEST_SUITE === 'general-cash') {
+    await db.doc('providerPortalConfig/current').set({ enabled: true });
+    await generalCash();
+  } else if (process.env.GOAT_PORTAL_TEST_SUITE === 'cash-receipts') {
     await db.doc('providerPortalConfig/current').set({ enabled: true });
     await db.doc('users/admin').set({ role: 'admin', email: 'admin@example.test' });
     const { testProviderCashReceipts } = await import('./providerCashReceipts.flow.mjs');
@@ -910,6 +916,7 @@ try {
   await testPortalInvoiceUpload({ db, portal, request, sign, env, assertFails, createProviderPortalHandler, deps });
   const { testProviderCashReceipts } = await import('./providerCashReceipts.flow.mjs');
   await testProviderCashReceipts({ db, admin, deps, manage, portal, request, sign, signActual, env, assertFails, getDoc, setDoc, doc, createProviderPortalAdminHandler, createProviderPortalHandler });
+  await generalCash();
   console.log("PASS: own bank required at intake, personal signup without signature, company responsibility declaration with DNI and optional power activates without admin review, minimal third-party declaration, issuer-linked invoice and payout.");
   console.log(
     "PASS: real GB Sign PDF/signature/artifacts → immediate signed profile application; automatic scoped third-party application without admin review, no duplicate payment; external isolation and producer access.",
