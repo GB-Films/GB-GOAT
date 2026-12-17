@@ -13,6 +13,22 @@ El circuito queda apagado por defecto. El lector interno y el cálculo de precio
 - Para nuevas cargas se reutilizan resultados del emisor hasta 24 horas y del comprobante hasta siete días. Al preparar un pago, la consulta se vuelve a encolar si supera 15 minutos. La web llama a manageProviderFinance con hasta diez filas por solicitud. Cada fila exige identidad verificada y alcance de edición. El aviso es informativo y el registro se mantiene independiente. Se cubren el modal de proyecto, transferencias desde la ficha y aplicaciones de pago directo de efectivo agrupado. No se aplica a devoluciones, reintegros o vías externas a esos formularios.
 - Ante error transitorio se reintenta luego de 2, 5, 15, 60, 240 y 480 minutos, sujeto a la frecuencia y capacidad del lote. Al agotarlos se conserva el aviso. La próxima preconsulta vencida puede volver a encolar. Una operación simultánea reutiliza la reserva. El estado corresponde al momento indicado, no es una garantía hasta la fecha del pago.
 
+## Interpretación del control
+
+Cada factura conserva por separado el resultado del padrón, el de WSCDC y, cuando hay respuesta, las fechas de esas consultas. La clasificación se calcula por vínculo con la fila. La caché compartida sólo reutiliza el resultado del servicio, nunca la relación con un prestador. El aviso más urgente se muestra primero.
+
+| Clasificación | Criterio |
+| --- | --- |
+| Pendiente | Consulta en cola o error transitorio con reintentos disponibles. |
+| Controles ARCA correctos | Emisor identificado como prestador, inscripción pertinente activa, comprobante constatado y sin discrepancia del registro. |
+| Observado | Datos incompletos o discordantes, identificación incierta, inscripción pertinente sin confirmar, observación del comprobante o reintentos agotados. |
+| Revisión especial de tercero | Emisor diferente del prestador o autorización de tercero asociada, aun si ambos servicios responden favorablemente. El permiso de cobro por sí solo no aclara el vínculo contractual. |
+| Rechazado | Sólo una respuesta R de WSCDC que reproduce inequívocamente el comprobante y no presenta error técnico. Prevalece sobre otras advertencias. |
+
+El padrón refleja la consulta actual. No se reconstruye la situación a la fecha de emisión. El control no decide la deducibilidad, las retenciones o el crédito fiscal de IVA. Las aplicaciones parciales conservan sus saldos. Un pago ya registrado permanece registrado. La revisión previa no bloquea el guardado ni crea movimientos.
+
+La prueba de emulador incluye cuatro PDF C ficticios con dos folios del mismo tercero, una caída temporal del padrón, duplicación de eventos de entrada, tres pagos ya aplicados y un saldo parcial independiente. Los datos y las respuestas simuladas no acreditan el resultado fiscal de ningún proveedor real.
+
 ## Activación pendiente
 
 1. Verificar certificado y delegaciones de la entidad para ws_sr_constancia_inscripcion y wscdc. Confirmar los códigos admitidos y las respuestas de ambos servicios con el responsable fiscal. Verificar TLS y endpoints desde el entorno destino. Los hosts están fijos, sin redirecciones ni degradación TLS. El transporte real apunta a producción. Las pruebas automatizadas inyectan un transporte simulado.

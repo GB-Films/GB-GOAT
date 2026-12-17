@@ -52,6 +52,24 @@ test('an active identity without taxes, employer alone, inactive, ambiguous or i
   assert.equal(consult(tax(20), 'ACTIVO', issuer, '', 'datosMonotributo'), 'active');
 });
 
+test('current registry reasons and explicit rejection stay independent from review of a third party', () => {
+  const { classifyReview } = require('./arcaReview');
+  const info = taxes => classify('issuer', issuer, issuerXml(taxes), true);
+  assert.deepEqual(info(''), { status: 'review', reason: 'no_active_tax' });
+  assert.equal(info(tax(301)).reason, 'no_relevant_tax');
+  const verified = { issuer: 'active', invoice: 'confirmed', relationship: 'provider' };
+  assert.equal(classifyReview(verified), 'checked');
+  assert.equal(classifyReview({ ...verified, relationship: 'unknown' }), 'observed');
+  assert.equal(classifyReview({ ...verified, recordMismatch: true }), 'observed');
+  assert.equal(classifyReview({ ...verified, issuer: 'review' }), 'observed');
+  assert.equal(classifyReview({ ...verified, invoice: 'review' }), 'observed');
+  assert.equal(classifyReview({ ...verified, invoice: 'retry' }), 'pending');
+  assert.equal(classifyReview({ ...verified, invoice: 'retry', exhausted: true }), 'observed');
+  assert.equal(classifyReview({ ...verified, relationship: 'third_party' }), 'third_party_review');
+  assert.equal(classifyReview({ ...verified, relationship: 'third_party', invoice: 'rejected' }), 'rejected');
+  assert.equal(classifyReview({ ...verified, issuer: 'rejected' }), 'observed');
+});
+
 test('WSCDC correlates every echoed field, distinguishes rejection, observations and service errors', () => {
   const result = xml => classify('invoice', req, xml);
   assert.equal(result(response('A')), 'confirmed');

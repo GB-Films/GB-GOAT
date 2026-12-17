@@ -46,7 +46,7 @@ export function invoicePdfStatus(item: InvoiceRow, invoice: ExpenseInvoiceDocume
   const issues = check.issues.filter(issue => issue !== 'amount_mismatch' || differs || rowCents === undefined);
   if (differs && !issues.includes('amount_mismatch')) issues.push('amount_mismatch');
   const mismatch = issues.includes('issuer_mismatch') || issues.includes('recipient_mismatch');
-  const arca = arcaStatus(check.arca);
+  const arca = arcaStatus(check.arca, check.issuer === 'third_party');
   const tone = mismatch || arca?.rejected ? 'error' : issues.length || (arca && !arca.ok) ? 'review' : 'ok';
   const title = mismatch ? 'Datos fiscales a corregir' : issues.length ? 'Factura para revisar' : arca?.label || 'Controles internos correctos';
   const details = issues.map(issue => messages[issue] || 'Revisá los datos de la factura.');
@@ -82,7 +82,7 @@ export function InvoicePdfDetails({ status }: { status: InvoicePdfStatus }) {
       {status.rowAmount && <span>{status.rowAmount}</span>}
       {check.totalCents !== undefined && check.vatCents !== undefined && check.vatCents > 0 &&
         <span>IVA {format(check.vatCents)} · Total {format(check.totalCents)}</span>}
-      {check.issuer === 'third_party' && <span>Emisor autorizado para este trabajo</span>}
+      {check.issuer === 'third_party' && <span>Tercero autorizado en GOAT para este trabajo</span>}
     </div>
     {status.details.length > 0 && <ul className="mt-1 list-disc space-y-0.5 pl-4">{status.details.map(detail => <li key={detail}>{detail}</li>)}</ul>}
   </div>;

@@ -22,9 +22,13 @@ export function ArcaPaymentNotice({ targets }: { targets: Target[] }) {
           if (!response.enabled) throw Error();
           results.push(...(response.results || []));
         }
-        const statuses = results.map(arcaStatus).filter(s => s && !s.ok);
-        if (current) setState({ key, message: !statuses.length ? '' : results.length === 1 ? statuses[0]!.detail :
-          statuses.length + ' de ' + results.length + ' comprobantes pendientes o para revisar en ARCA. Consultá el detalle en cada factura.' });
+        const statuses = results.flatMap(result => {
+          const status = arcaStatus(result);
+          return status && !status.ok ? [status] : [];
+        }).sort((a, b) => b.priority - a.priority);
+        const top = statuses[0];
+        if (current) setState({ key, message: !top ? '' : results.length === 1 ? top.label + '. ' + top.detail :
+          top.label + '. ' + statuses.length + ' de ' + results.length + ' comprobantes pendientes o para revisar. Consultá cada factura.' });
       } catch {
         if (current) setState({ key, message: 'No se pudo solicitar el control de ARCA. Revisá la factura antes de pagar.' });
       }

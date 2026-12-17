@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { exerciseFiscalReview } from './arcaFiscalReview.mjs';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
@@ -297,6 +298,7 @@ try {
   await worker.batch();
   assert.deepEqual((await detached.ref.get()).data().invoicePdfChecks, []);
   assert.equal(await worker.batch(), 0);
+  await exerciseFiscalReview(db);
   console.log('PASS ARCA: private jobs, scope, retries, stale source, pre-payment, no financial changes, shared and third-party dedupe.');
   console.log('PASS invoice PDF review: scoped and external uploads, trusted metadata, native and row dedupe, certified third party, zero-only automatic amounts, preserved existing costs, audited retries.');
 } finally {

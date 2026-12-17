@@ -45,7 +45,7 @@ export function SharedExpenseInvoices({ item, scope, canRemove = false, busy = f
       : 'flex h-10 w-10 shrink-0 items-center justify-center rounded border border-emerald-100 bg-emerald-50 text-emerald-700 transition-colors hover:bg-emerald-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:opacity-50 sm:h-7 sm:w-7';
     const action = sharedInvoiceAction(record, scope);
     const arca = arcaStatus(item.invoicePdfChecks?.find((check: any) =>
-      check.shared && check.id === reference.id && check.providerId === (item.providerId || ''))?.arca);
+      check.shared && check.id === reference.id && check.providerId === (item.providerId || ''))?.arca, thirdParty);
     const tooltip = (arca ? arca.detail + ' · ' : '') + `${label} · ${documentName}${action === 'profile' ? ` · ${record!.distinctExpenseCount} filas · Aplicaciones en la ficha del proveedor` : ''}`;
     const icon = <span className="relative"><FileText className="h-3.5 w-3.5" aria-hidden="true" />
       {arca && <span aria-label={arca.detail} className={'absolute -right-2 -top-2 rounded-full px-1 text-[10px] ' +

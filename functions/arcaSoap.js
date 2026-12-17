@@ -41,7 +41,7 @@ function envelope(kind, input, ticket) {
 }
 
 const parser = new XMLParser({ removeNSPrefix: true, parseTagValue: false, processEntities: false });
-function classify(kind, input, xml) {
+function classify(kind, input, xml, detailed = false) {
   if (typeof xml !== 'string' || xml.length > 524288 || /<!DOCTYPE|<!ENTITY/i.test(xml)
       || XMLValidator.validate(xml) !== true) return 'retry';
   const body = parser.parse(xml)?.Envelope?.Body;
@@ -49,16 +49,20 @@ function classify(kind, input, xml) {
   if (kind === 'issuer') {
     const person = body.getPersona_v2Response?.personaReturn;
     const p = person?.datosGenerales;
-    if (!p || p.idPersona !== input || p.tipoClave !== 'CUIT') return person?.errorConstancia ? 'review' : 'retry';
-    if (person.errorConstancia || person.errorRegimenGeneral || person.errorMonotributo) return 'review';
-    if (p.estadoClave !== 'ACTIVO') return 'review';
+    const observed = reason => detailed ? { status: 'review', reason } : 'review';
+    if (p?.idPersona && p.idPersona !== input) return 'retry';
+    if (!p || p.idPersona !== input || p.tipoClave !== 'CUIT') return person?.errorConstancia ? observed('unconfirmed') : 'retry';
+    if (person.errorConstancia || person.errorRegimenGeneral || person.errorMonotributo) return observed('unconfirmed');
+    if (p.estadoClave !== 'ACTIVO') return observed('key_not_confirmed');
     // An active identity alone (or employer-only registration) does not suffice.
     const taxes = [person.datosRegimenGeneral, person.datosMonotributo]
       .flatMap(group => group?.impuesto ?? []);
     const relevant = taxes.filter(tax => ['30', '32', '20'].includes(tax?.idImpuesto));
-    if (taxes.some(tax => !tax?.idImpuesto || !tax?.estadoImpuesto)
-      || !relevant.length || relevant.some(tax => tax.estadoImpuesto !== 'AC')
-      || new Set(relevant.map(tax => tax.idImpuesto)).size !== 1) return 'review';
+    if (taxes.some(tax => !tax?.idImpuesto || !tax?.estadoImpuesto)) return observed('unconfirmed');
+    if (!taxes.some(tax => tax.estadoImpuesto === 'AC')) return observed('no_active_tax');
+    if (!relevant.length) return observed('no_relevant_tax');
+    if (relevant.some(tax => tax.estadoImpuesto !== 'AC')
+      || new Set(relevant.map(tax => tax.idImpuesto)).size !== 1) return observed('unconfirmed');
     return 'active';
   }
   const result = body.ComprobanteConstatarResponse?.ComprobanteConstatarResult;
@@ -100,7 +104,7 @@ function createArcaClient({ getTicket, transport = post }) {
     try {
       const service = services[kind];
       const ticket = await getTicket(service.service, GRAN_BERTA_CUIT);
-      return classify(kind, input, await transport(service, envelope(kind, input, ticket)));
+      return classify(kind, input, await transport(service, envelope(kind, input, ticket)), true);
     } catch { return 'retry'; }
   };
 }

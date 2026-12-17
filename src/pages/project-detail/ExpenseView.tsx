@@ -39,7 +39,10 @@ export function invoiceWarning(item: any) {
   const statuses = getExpenseInvoices(item).map(invoice => invoicePdfStatus(item, invoice));
   const arca = (item.invoicePdfChecks || []).filter((check: any) => check.providerId === (item.providerId || '') &&
     (check.shared ? sharedInvoiceReferences(item).some(f => f.id === check.id) : statuses.some(s => s?.check === check)))
-    .map((check: any) => arcaStatus(check.arca)).find((status: ReturnType<typeof arcaStatus>) => status && !status.ok);
+    .map((check: any) => arcaStatus(check.arca, check.issuer === 'third_party'))
+    .reduce((top: ReturnType<typeof arcaStatus>, status: ReturnType<typeof arcaStatus>) =>
+      status && status.priority > (top?.priority ?? 0) ? status : top, null);
+  if (arca?.rejected) return arca.label;
   if (statuses.some(status => status?.tone === 'error')) return 'Revisar datos fiscales';
   if (statuses.some(status => status?.rowAmount)) return 'Importe distinto';
   if (arca) return arca.label;
