@@ -1,4 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
+import { ArcaPaymentNotice } from './ArcaPaymentNotice';
 import { X } from 'lucide-react';
 import { allocateProviderPayment, paymentProjectChoices, type PayableProviderLine, type PaymentExpenseTarget } from '../lib/providerPaymentSelection';
 import { moneyCents } from '../lib/sharedAllocations';
@@ -57,6 +58,8 @@ export function ProviderPaymentForm({ authorizations=[], provider, lines, invoic
     finally { setPreparing(false); }
   };
   return <form onSubmit={submit} className="rounded-lg border border-slate-200 p-4 space-y-4">
+    <ArcaPaymentNotice targets={projects.filter(project => selectedIds.includes(project.id)).flatMap(project =>
+      project.lines.map(line => ({ projectId: line.projectId, collectionName: line.collectionName, itemId: line.expenseId })))} />
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h4 className="text-sm font-bold">Registrar transferencia</h4>
       <div className="flex items-center gap-3">

@@ -29,6 +29,7 @@ import { CashPaymentReceiptButton } from '../../components/CashPaymentReceiptBut
 import { CashDeliveryParts, cashPartsFromForm, GroupedCashHistory } from '../../components/ProviderGroupedCash';
 import { portalAdminRequest } from '../../lib/providerPortal';
 import { requestRecordedCashReceipt } from '../../lib/cashPaymentReceipts';
+import { ArcaPaymentNotice } from '../../components/ArcaPaymentNotice';
 import { ProjectDialog } from './ProjectDialog';
 
 const formatDate = (dateString: string | any) => {
@@ -695,6 +696,7 @@ export function PaymentModal({
             </div>
           </div>
 
+          {projectId && canManagePayments && balance > 0 && <ArcaPaymentNotice targets={[{ projectId, collectionName, itemId: item.id }]} />}
           {item.thirdPartyPayoutRequired && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><p className="mb-2">Este trabajo tiene una cuenta de cobro autorizada.</p>{canManagePayments && balance > 0 && uploadAccessScope === 'global_admin' && projectId && item.providerId && <ProviderProfileButton providerId={item.providerId} nested paymentTarget={{ projectId, collectionName, expenseId: item.id }}>Registrar pago</ProviderProfileButton>}</div>}
           {canManagePayments && !item.thirdPartyPayoutRequired && (balance > 0 || isSubmittingPayment || Boolean(paymentError)) && (
             <form onSubmit={async (e) => {

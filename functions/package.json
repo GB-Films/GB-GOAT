@@ -11,8 +11,10 @@
     "logs": "firebase functions:log"
   },
   "dependencies": {
+    "fast-xml-parser": "5.11.1",
     "firebase-admin": "^13.0.2",
     "firebase-functions": "^6.1.2",
+    "node-forge": "1.4.5",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "6.3.289"
   }

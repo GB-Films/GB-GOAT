@@ -165,7 +165,10 @@ function createExpenseInvoiceCheck({ db, inspectFile, downloadFile, timestamp, r
           ...(parsed.number ? { number: parsed.number } : {}),
           ...(parsed.netCents !== undefined ? { netCents: parsed.netCents, vatCents: parsed.vatCents, totalCents: parsed.totalCents } : {}) };
         const currentIds = new Set(documentFiles(row).map(fileKey));
-        const invoicePdfChecks = [...list(row.invoicePdfChecks).filter(previous => previous.id !== id && currentIds.has(previous.id)).slice(-29), check];
+        const invoicePdfChecks = [
+          ...list(row.invoicePdfChecks).filter(previous => previous.shared && list(row.sharedInvoices).some(f => f.id === previous.id)),
+          ...list(row.invoicePdfChecks).filter(previous => !previous.shared && previous.id !== id && currentIds.has(previous.id)).slice(-29), check,
+        ];
         const updatedAt = timestamp();
         if (reservation) transaction.create(reservation, { workKey, invoiceId: id, createdAt: updatedAt });
         if (updatedPrice) transaction.create(projectRef.collection('activityLog').doc(), {

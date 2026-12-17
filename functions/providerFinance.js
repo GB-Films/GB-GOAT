@@ -99,7 +99,7 @@ function normalizeRecord(input, intake = null) {
   return result;
 }
 
-function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, bucketName, readMetadata, inspectUpload, verifyPaymentReceipt, invoiceStorage, reviewExpenseInvoices, clock=()=>new Date() }) {
+function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, bucketName, readMetadata, inspectUpload, verifyPaymentReceipt, invoiceStorage, arca, reviewExpenseInvoices, clock=()=>new Date() }) {
   const dashboardTotals = require('./dashboardTotals').createDashboardTotals(db);
   const readProject = createProjectScopedReads({ db, readFile, bucketName, readMetadata, timestamp });
   const { readProductionProviderDirectory } = require('./productionProviderDirectory');
@@ -139,6 +139,10 @@ function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, buc
     if (input.action === 'dashboardTotals') {
       if (!admin || request.auth.token.email_verified !== true) deny();
       return dashboardTotals(actor, input);
+    }
+    if (input.action === 'reviewArcaBeforePayment') {
+      if (request.auth.token.email_verified !== true) deny();
+      return arca ? arca.beforePayment(actor, input) : { enabled: false };
     }
     if (input.action === 'reviewExistingExpenseInvoices') {
       if (!admin || request.auth.token.email_verified !== true) deny();

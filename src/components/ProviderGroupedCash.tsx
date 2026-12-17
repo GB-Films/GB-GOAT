@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { downloadPortalFile, portalAdminRequest } from '../lib/providerPortal';
+import { ArcaPaymentNotice } from './ArcaPaymentNotice';
 import { expensePayees } from '../lib/expensePayees';
 import { getRecordedReimbursedCents, isThirdPartyPayment } from '../lib/reimbursements';
 import { cashReceiptStatus } from '../lib/cashPaymentReceipts';
@@ -119,6 +120,7 @@ export function GroupedCashForm({ providerId, projects, lines, canUseGeneral, to
   }
 
   return <div className="space-y-3 rounded-xl border border-slate-200 p-3 sm:p-4">
+    <ArcaPaymentNotice targets={applications.filter(a => a.kind === 'payment')} />
     <h4 className="text-sm font-bold">{stage ? 'Revisá la entrega' : 'Registrar efectivo'}</h4>
     <form hidden={Boolean(stage)} onSubmit={event => { event.preventDefault(); prepare(new FormData(event.currentTarget)); }} className="space-y-4">
       <div className="grid gap-2 sm:grid-cols-3">

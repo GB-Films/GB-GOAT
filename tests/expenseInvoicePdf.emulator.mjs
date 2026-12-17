@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { doc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc, updateDoc } from 'firebase/firestore';
 import { ref, uploadBytes } from 'firebase/storage';
 
 const require = createRequire(new URL('../functions/package.json', import.meta.url));
@@ -80,7 +80,7 @@ try {
   [
     'A COD. 001 FACTURA', 'Punto de Venta: 00001 Comp. Nro: 00000001', 'CUIT EMISOR: ' + issuer,
     'CUIT RECEPTOR: ' + GRAN_BERTA_CUIT, 'Importe Neto Gravado: $ 200000,00',
-    'IVA 21%: $ 42000,00', 'Importe Total: $ 242000,00', 'CAE: 98765432101234',
+    'IVA 21%: $ 42000,00', 'Importe Total: $ 242000,00', 'CAE: 98765432101234', 'Fecha de Emision: 16/12/2026',
   ].forEach((text, index) => page.drawText(text, { x: 30, y: 770 - 24 * index, font, size: 12 }));
   pdfByPath.set(original.file.path, Buffer.from(await pdf.save()));
   await Promise.all([original.run(), original.run()]);
@@ -157,7 +157,7 @@ try {
   await replaced.ref.update({ invoice: null, invoices: [] });
   assert.equal((await replaced.run()).invoicePdfChecks, undefined);
 
-  const thirdCuit = '27274553409';
+  const thirdCuit = '27274553400';
   const third = await seed('third-party', payload(11, { issuerCuit: thirdCuit }), { ...emptyCost, thirdPartyPayoutRequired: true });
   const unauthorized = await seed('unauthorized-party', payload(12, { issuerCuit: thirdCuit }));
   await db.doc('providerPortalDeclarations/third-party').set({ kind: 'third_party', providerId: provider.id, status: 'active',
@@ -207,6 +207,97 @@ try {
   const native = await seed('native-duplicate', payload(13));
   await db.doc('providerFiscalKeys/' + hashFiscalInvoice(payload(13))).set({ recordId: 'existing-financial-record' });
   assert.deepEqual((await native.run()).invoicePdfChecks[0].issues, ['duplicate']);
+  const { createArcaReview } = require('../functions/arcaReview');
+  let time = Date.now(), offline = true;
+  const calls = [];
+  const worker = createArcaReview({ db, clock: () => time,
+    storage: { inspectFile: async path => metadataByPath.get(path), downloadFile: async path => pdfByPath.get(path) || Buffer.from(path) },
+    readPdf: async (bytes, options) => bytes.subarray(0, 5).toString() === '%PDF-' ? readExpenseInvoicePdf(bytes, options)
+      : parseByPath.get(bytes.toString()),
+    client: async (kind, input) => {
+      calls.push([kind, input]);
+      if (kind === 'issuer') return 'active';
+      if (offline) throw Error('PRIVATE TRANSPORT ERROR');
+      return 'confirmed';
+    },
+  });
+  const target = entry => ({ ...params, itemId: entry.ref.id });
+  const eventFor = async entry => ({ params: target(entry), data: { before: { data: () => ({}) }, after: await entry.ref.get() } });
+  const handler = createProviderFinanceHandler({ db, arca: worker });
+  const request = (entry, verified = true) => handler({
+    auth: { uid: 'editor', token: { email: editorEmail, email_verified: verified } },
+    data: { action: 'reviewArcaBeforePayment', targets: [target(entry)], issuerCuit: 'untrusted' },
+  });
+  const status = async entry => (await entry.ref.get()).data().invoicePdfChecks[0].arca;
+  await assert.rejects(request(original, false), { code: 'permission-denied' });
+  await assert.rejects(request(inactive), { code: 'permission-denied' });
+  await worker.changed(await eventFor(original));
+  await worker.changed(await eventFor(original));
+  assert.equal((await status(original)).invoice, 'pending');
+  assert.equal(calls.length, 0);
+  const jobs = await db.collection('arcaReviewJobs').get();
+  assert.equal(jobs.size, 1);
+  assert.doesNotMatch(JSON.stringify(jobs.docs[0].data()), /98765432101234|20123456786|\.pdf/);
+  await assertFails(getDoc(doc(owner.firestore(), jobs.docs[0].ref.path)));
+  await assertFails(getDoc(doc(editor.firestore(), 'arcaReviewCache/anything')));
+  await Promise.all([worker.batch(), worker.batch()]);
+  assert.equal(calls.length, 2);
+  assert.equal(calls.find(([kind]) => kind === 'invoice')[1].ImpTotal, '242000.00');
+  assert.equal((await status(original)).issuer, 'active');
+  assert.equal((await status(original)).invoice, 'retry');
+  assert.equal(await worker.batch(), 0);
+  offline = false;
+  time += 180000;
+  await worker.batch();
+  assert.equal(calls.length, 3);
+  assert.equal((await status(original)).invoice, 'confirmed');
+  assert.equal((await request(original)).results[0].invoice, 'confirmed');
+  assert.equal(await worker.batch(), 0);
+  const clean = (await original.ref.get()).data();
+  assert.equal(clean.total, result.total);
+  assert.deepEqual(clean.paymentHistory, result.paymentHistory);
+  assert.doesNotMatch(JSON.stringify(clean.invoicePdfChecks), /98765432101234|PRIVATE TRANSPORT ERROR|20123456786/);
+  const projection = scopedFiles('project-fixture', 'areaExpenses', { ...clean, id: original.ref.id });
+  assert.equal(projection.invoicePdfChecks[0].arca.issuer, 'active');
+  assert.equal(projection.invoicePdfChecks[0].attempt, undefined);
+  time += 16 * 60000;
+  assert.equal((await request(original)).results[0].invoice, 'pending');
+  await worker.batch();
+  assert.equal(calls.length, 5);
+
+  // Shared finance allocations and actual third-party issuer. One consultation per key.
+  const shared = { ref: root.collection('areaExpenses').doc('shared') };
+  const sharedPath = 'providerFinance/' + provider.id + '/shared-invoice/file.pdf';
+  const sharedParsed = { ...parseByPath.get(third.file.path), arca: { mode: 'CAE', date: '20261216', authorization: '12345678901234' } };
+  parseByPath.set(third.file.path, sharedParsed);
+  parseByPath.set(sharedPath, sharedParsed);
+  metadataByPath.set(sharedPath, { generation: '1', size: 55, contentType: 'application/pdf' });
+  await shared.ref.set({ ...base, sharedInvoices: [{ id: 'shared-invoice' }] });
+  await db.doc('providerFinancialRecords/shared-invoice').set({ status: 'active', kind: 'invoice',
+    providerId: provider.id, issuerCuit: thirdCuit, file: { path: sharedPath }, allocations: [target(shared)] });
+  await worker.changed(await eventFor(third));
+  await worker.changed(await eventFor(shared));
+  await worker.changed(await eventFor(scan));
+  await worker.changed(await eventFor(portal));
+  await worker.batch();
+  assert.equal((await status(shared)).invoice, 'confirmed');
+  assert.equal((await status(third)).invoice, 'confirmed');
+  assert.equal((await status(scan)).issuer, 'missing');
+  assert.equal((await status(portal)).invoice, 'missing');
+  assert.equal(calls.filter(([kind, cuit]) => kind === 'issuer' && cuit === thirdCuit).length, 1);
+  assert.equal(calls.filter(([kind, fields]) => kind === 'invoice' && fields.CuitEmisor === thirdCuit).length, 1);
+  const hidden = { ref: root.collection('areaExpenses').doc('hidden') };
+  await hidden.ref.set({ ...base, sharedInvoices: [{ id: 'shared-invoice', fileHidden: true }] });
+  assert.deepEqual((await request(hidden)).results, []);
+  assert.equal(await worker.batch(), 0);
+  const detached = await seed('detached', sharedParsed);
+  await detached.run();
+  await worker.changed(await eventFor(detached));
+  await detached.ref.update({ invoice: null, invoices: [], invoicePdfChecks: [] });
+  await worker.batch();
+  assert.deepEqual((await detached.ref.get()).data().invoicePdfChecks, []);
+  assert.equal(await worker.batch(), 0);
+  console.log('PASS ARCA: private jobs, scope, retries, stale source, pre-payment, no financial changes, shared and third-party dedupe.');
   console.log('PASS invoice PDF review: scoped and external uploads, trusted metadata, native and row dedupe, certified third party, zero-only automatic amounts, preserved existing costs, audited retries.');
 } finally {
   await env.cleanup();
