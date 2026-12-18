@@ -12,7 +12,7 @@ export function ProviderAuthorizationDetails({ authorization: a, providerId, sco
     ? [{ label: 'Titular', value: party.holder || party.name }, { label: 'CBU/CVU', value: party.cbu }, { label: 'Alias', value: party.alias }] : [])];
   return <article className={`min-w-0 space-y-2 rounded-lg border p-3 ${current ? 'border-indigo-200 bg-indigo-50/60' : 'border-slate-200 bg-slate-50'}`}>
     <div><p className="break-words text-xs font-bold text-slate-900">{party.name}</p>
-      {!current && <p className="mt-1 text-[11px] text-amber-800">{a.status === 'revoked' ? 'Autorización revocada' : 'Autorización sin vigencia para facturar y cobrar'}</p>}</div>
+      {!current && <p className="mt-1 text-[11px] text-amber-800">{a.status === 'revoked' ? 'Autorización revocada' : a.supersededWorkKeys?.length ? 'Reemplazada por una firma posterior' : 'Autorización sin vigencia para facturar y cobrar'}</p>}</div>
     {workNames.length > 0 && <ul className="space-y-1 text-[11px] text-slate-600">{workNames.map((name, index) => <li key={index}>{name}</li>)}</ul>}
     {fields.filter(field => field.value).map(field => <div key={field.label} className="flex min-w-0 items-center justify-between gap-2">
       <div className="min-w-0"><p className="text-[9px] font-semibold uppercase text-slate-500">{field.label}</p><p className="break-all text-xs text-slate-800">{field.value}</p></div>

@@ -521,6 +521,7 @@ try {
     }),
   );
   await db.doc('projects/project/areaExpenses/third-party-work').set({ providerId: 'supplier', description: 'Trabajo cobrado por tercero', area: 'Campo', total: 100, paymentHistory: [] });
+  await db.doc('projects/project/areaExpenses/third-party-other').set({ providerId: 'supplier', description: 'Otro trabajo del mismo permiso', area: 'Campo', total: 20, paymentHistory: [] });
   const declarationsBeforeSaving = (await db.collection('providerPortalDeclarations').get()).size;
   const savedParty = { name: 'Familiar', cuit: '20333333334', cbu: '1230001901234567891235', alias: 'family.alias' };
   await assert.rejects(own({ action: 'saveThirdPartyDetails', providerId: 'supplier', ...savedParty, cbu: '' }), /Ingresá el CBU o CVU/);
@@ -542,7 +543,7 @@ try {
     cbu: savedParty.cbu,
     alias: "family.alias",
     roles: ["payment", "invoice"],
-    workKeys: ["project/areaExpenses/third-party-work"],
+    workKeys: ["project/areaExpenses/third-party-work", "project/areaExpenses/third-party-other"],
     expiresOn: "2026-12-31",
     responsibilityConfirmed: true,
   };
@@ -579,7 +580,6 @@ try {
   assert.equal((await db.doc('projects/project/areaExpenses/work').get()).data().paymentHistory.length, 1, 'a signature never creates a payment');
   await assert.rejects(adminCall({ action: 'review', declarationId: third.id, decision: 'approved', roles: ['invoice'], reason: 'obsolete approval' }), /sin revisión administrativa/);
   const { testSignedThirdParty } = await import('./signedThirdParty.flow.mjs');
-  await testSignedThirdParty({ db, deps, own, adminCall, signActual, third, admin });
   const finance = createProviderFinanceHandler({
     db,
     clock: () => new Date("2026-10-26T19:00Z"),
@@ -618,6 +618,20 @@ try {
     date: '2026-10-26', issuerName: 'Familiar', issuerCuit: '20333333334', recipientCuit: '30000000002', number: 'C 00001-00000001', net: 100, total: 100,
     thirdPartyAuthorizationId: third.id, file: { path: 'test-original', fileName: 'original.pdf' }, allocations: [{ projectId: 'project', collectionName: 'areaExpenses', itemId: 'third-party-work', amount: 100 }] }));
   await assert.rejects(own({ ...upload, workKey: 'project/areaExpenses/third-party-work', attemptId: 'existing-third-invoice' }), e => e.code === 'already-exists');
+  await testSignedThirdParty({ db, deps, own, adminCall, signActual, third, admin });
+  await db.doc('providerPortalDeclarations/legacy-third-party-test').delete();
+  const replacementInput = { ...thirdRequest, attemptId: 'replace-one-work', workKeys: ['project/areaExpenses/third-party-work'] };
+  const challenge = await own(replacementInput);
+  assert.equal(challenge.replacement.workCount, 1);
+  assert.equal((await adminCall({ action: 'authorizations', providerId: 'supplier' })).authorizations.find(d => d.id === third.id).effectiveWorkKeys.length, 2);
+  const replacement = await own({ ...replacementInput, replacementConfirmation: challenge.replacement.confirmation });
+  assert.equal((await adminCall({ action: 'authorizations', providerId: 'supplier' })).authorizations.find(d => d.id === third.id).effectiveWorkKeys.length, 2);
+  await signActual(replacement);
+  const latest = replacement.id;
+  const appliedReplacement = await own({ action: 'completeDeclaration', providerId: 'supplier', declarationId: latest });
+  assert.deepEqual(appliedReplacement.effectiveWorkKeys, ['project/areaExpenses/third-party-work']);
+  await assert.rejects(finance(request('admin', 'admin@example.test', actualPayment)), /ya no está vigente para todos/);
+  actualPayment.thirdPartyAuthorizationId = latest;
   for (const fields of [{ account: 'new.alias' }, { payeeCuit: '20111111112' }, { thirdPartyAuthorizationId: '' }]) {
     await assert.rejects(finance(request('admin', 'admin@example.test', { ...actualPayment, id: 'blocked-payment', ...fields })));
     assert.equal((await db.doc('providerFinancialRecords/blocked-payment').get()).exists, false);
@@ -628,15 +642,19 @@ try {
   assert.equal(
     (await db.doc("providerFinancialRecords/authorised-payment").get()).data()
       .thirdPartyAuthorization.declarationId,
-    third.id,
+    latest,
   );
+  assert.equal((await db.doc('providerFinancialRecords/authorised-invoice').get()).data().thirdPartyAuthorizationId, third.id);
+  await assert.rejects(own({ ...replacementInput, attemptId: 'after-partial-payment' }), /ya tiene un pago registrado/);
+  const afterPayment = await own({ action: 'overview', providerId: 'supplier' });
+  assert.equal(afterPayment.works.find(w => w.key === replacementInput.workKeys[0]).thirdPartyAuthorizationLocked, true);
   await own({
     action: "revokeThirdParty",
     providerId: "supplier",
-    declarationId: third.id,
+    declarationId: latest,
   });
   assert.equal(
-    (await db.doc(`providerPortalDeclarations/${third.id}`).get()).data()
+    (await db.doc(`providerPortalDeclarations/${latest}`).get()).data()
       .status,
     "revoked",
   );
@@ -650,6 +668,11 @@ try {
     ),
     /no está vigente/,
   );
+  await assert.rejects(finance(request('admin', 'admin@example.test', {
+    ...actualPayment, id: 'blocked-historical-authorization', reference: 'test-no-fallback', thirdPartyAuthorizationId: third.id,
+  })), /ya no está vigente para todos/);
+  assert.deepEqual((await adminCall({ action: 'authorizations', providerId: 'supplier' })).authorizations.find(d => d.id === third.id).effectiveWorkKeys,
+    ['project/areaExpenses/third-party-other']);
   const tamper = await own({
     action: "prepareProfile",
     providerId: "supplier",

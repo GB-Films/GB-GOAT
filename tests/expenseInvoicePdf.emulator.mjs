@@ -161,7 +161,7 @@ try {
   const third = await seed('third-party', payload(11, { issuerCuit: thirdCuit }), { ...emptyCost, thirdPartyPayoutRequired: true });
   const unauthorized = await seed('unauthorized-party', payload(12, { issuerCuit: thirdCuit }));
   await db.doc('providerPortalDeclarations/third-party').set({ kind: 'third_party', providerId: provider.id, status: 'active',
-    effectiveRoles: ['invoice', 'payment'], proof: { complete: true, signedPdfSha256: 'proof-sha' },
+    effectiveRoles: ['invoice', 'payment'], proof: { complete: true, signedPdfSha256: 'proof-sha', signedAt: '2026-12-09T12:00:00Z' },
     content: { termsVersion: 'third-party-v5', validity: 'until_revoked', workKeys: [third.workKey], party: { cuit: thirdCuit, holderCuit: thirdCuit } } });
   assert.equal((await third.run()).invoicePdfChecks[0].issuer, 'third_party');
   assert.equal((await third.run()).total, 100);

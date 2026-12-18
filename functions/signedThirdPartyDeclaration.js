@@ -35,6 +35,13 @@ function checkSignedThirdParty(d, provider, membership, proof, now) {
     M.fail('Prepará una nueva declaración con los trabajos que te corresponden.');
 }
 
+function assertUnpaidThirdPartyWorks(rows, providerId) {
+  if (rows.some(row => !row.exists || row.data().providerId !== providerId))
+    M.fail('Un trabajo cambió. Revisá los trabajos seleccionados.');
+  if (rows.some(row => M.expenseHasRecordedPayment(row.data())))
+    M.fail('Uno de estos trabajos ya tiene un pago registrado. Quitalo de la selección para autorizar los demás.');
+}
+
 function createSignedThirdPartyService({ db, sign, timestamp, clock = () => new Date() }) {
   async function apply(ref, { requireSignature = true } = {}) {
     const d = (await ref.get()).data();
@@ -53,6 +60,7 @@ function createSignedThirdPartyService({ db, sign, timestamp, clock = () => new 
       checkSignedThirdParty(current, provider, membership, proof, clock());
       const refs = current.content.workKeys.map(key => db.doc(`projects/${key}`));
       const rows = await Promise.all(refs.map(workRef => tx.get(workRef)));
+      assertUnpaidThirdPartyWorks(rows, current.providerId);
       const projects = new Map();
       for (const key of current.content.workKeys) {
         const projectId = key.split('/')[0];
@@ -89,4 +97,4 @@ function createSignedThirdPartyService({ db, sign, timestamp, clock = () => new 
   return { apply, recover };
 }
 
-module.exports = { createSignedThirdPartyService, checkSignedThirdParty, needsThirdPartyApplication };
+module.exports = { createSignedThirdPartyService, checkSignedThirdParty, needsThirdPartyApplication, assertUnpaidThirdPartyWorks };

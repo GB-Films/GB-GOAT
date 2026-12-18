@@ -31,7 +31,7 @@ function parsePage(page) {
   const text = normalize(page);
   const otherDocument = page.split(/\r?\n/).map(normalize).some(line =>
     /^(?:NOTA DE (?:CREDITO|DEBITO)|PRESUPUESTO|(?:FACTURA )?PROFORMA)(?:\s+[ABCM])?(?:\s*(?:(?:N[°º]|NRO\.?|NUMERO)\s*:?\s*)?\d+(?:\s*-\s*\d+)?|\s+(?:COD|NRO)\b.*)?$/.test(line)
-    || /^FACTURA\s+PROFORMA\b/.test(line));
+    || /^(?:[ABCM]\s+COD(?:IGO)?\.?\s*:?\s*\d+\s+)?FACTURA\s+PROFORMA\b/.test(line));
   if (!/\bFACTURA\b/.test(text) || otherDocument) return null;
   const code = text.match(/\bCOD(?:IGO)?\.?\s*:?\s*0*(1|6|11|51|201|206|211)\b/)?.[1];
   const types = { 1: 'A', 6: 'B', 11: 'C', 51: 'M', 201: 'FCE-A', 206: 'FCE-B', 211: 'FCE-C' };
@@ -97,7 +97,47 @@ function readInvoicePages(pages) {
   return { issuerCuit, recipientCuit, number, netCents: first.netCents, vatCents: first.vatCents, totalCents: first.totalCents };
 }
 
-function visualText(items) {
+// Electronic A layout with a header folio and a labelled totals table.
+function parseElectronicA(page) {
+  const lines = page.split('\n').map(normalize);
+  const compact = lines.map(line => line.replace(/\s/g, ''));
+  const single = regex => {
+    const matches = compact.map(line => line.match(regex)).filter(Boolean);
+    return matches.length === 1 ? matches[0] : null;
+  };
+  if (!single(/^AFACTURAELECTRONICA$/) || !single(/^COD\.?N[°º]?:?0*1$/)
+    || compact.some(line => /^(?:NOTADE(?:CREDITO|DEBITO)|PROFORMA|FACTURAPROFORMA|MONEDA:?(?:USD|EUR))/.test(line))) return null;
+  const folio = single(/^N[°º]:?A(\d{5})-(\d{8})$/);
+  const recipient = compact.findIndex(line => /^SENOR\/ES:GRANBERTASRL(?:CUENTA|$)/.test(line));
+  const cuits = compact.flatMap((line, index) => {
+    const match = line.match(/C\.U\.I\.T\.:?(\d{2}-\d{8}-\d)(?!\d)/);
+    return match ? [{ index, value: digits(match[1]) }] : [];
+  });
+  const footerPattern = /^SUBTOTALDESC0[.,]00%SUBTOTALIVAINSCRIPTOTOTAL$/;
+  const footer = single(footerPattern) ? compact.findIndex(line => footerPattern.test(line)) : -1;
+  const cae = single(/^C\.A\.E\.:?(\d{14})$/);
+  if (!folio || !Number(folio[1]) || !Number(folio[2]) || recipient < 0 || !cae || cuits.length !== 2
+    || cuits[0].index >= recipient || cuits[1].index <= recipient || cuits[1].value !== GRAN_BERTA_CUIT
+    || !validCuit(cuits[0].value) || footer <= cuits[1].index || !lines[footer + 1]) return null;
+  // The zero-discount table prints the base twice, followed by IVA and total.
+  const money = /(\d{1,3}(?:\s*,\s*\d{3})+|\d+)\s*\.\s*(\d{2})/.source;
+  const match = lines[footer + 1].match(new RegExp('^' + Array(4).fill(money).join('\\s+') + '$'));
+  if (!match) return null;
+  const values = [1, 3, 5, 7].map(i => Number(match[i].replace(/[\s,]/g, '') + match[i + 1]));
+  const [beforeDiscount, netCents, vatCents, totalCents] = values;
+  if (!values.every(Number.isSafeInteger) || netCents <= 0 || beforeDiscount !== netCents
+    || vatCents <= 0 || totalCents !== netCents + vatCents) return null;
+  return { authorization: cae[1], invoice: { number: 'A ' + folio[1] + '-' + folio[2], issuerCuit: cuits[0].value,
+    recipientCuit: cuits[1].value, netCents, vatCents, totalCents } };
+}
+
+function readElectronicACopies(pages) {
+  const copies = pages.map(parseElectronicA);
+  const first = copies[0];
+  return first && copies.every(copy => copy && JSON.stringify(copy) === JSON.stringify(first)) ? first.invoice : null;
+}
+
+function visualText(items, joinGlyphs = false) {
   const rows = [];
   for (const item of items.filter(item => typeof item.str === 'string' && item.str.trim())
     .sort((a, b) => b.transform[5] - a.transform[5])) {
@@ -105,7 +145,26 @@ function visualText(items) {
     if (!rows.length || Math.abs(rows.at(-1).y - y) > 3) rows.push({ y, items: [] });
     rows.at(-1).items.push(item);
   }
-  return rows.map(row => row.items.sort((a, b) => a.transform[4] - b.transform[4]).map(item => item.str).join(' ')).join('\n');
+  return rows.map(row => {
+    const ordered = row.items.sort((a, b) => a.transform[4] - b.transform[4]);
+    if (!joinGlyphs) return ordered.map(item => item.str).join(' ');
+    let previous, text = '';
+    for (const item of ordered) {
+      if (previous) {
+        const gap = item.transform[4] - previous.transform[4] - previous.width;
+        const narrow = previous.str.length === 1 || item.str.length === 1;
+        const sameBaseline = Math.abs(previous.transform[5] - item.transform[5]) < 0.4;
+        const sameHeight = item.height > 0 && Math.abs(previous.height - item.height) < 0.4;
+        const tolerance = Math.min(0.8, item.height * 0.08);
+        // Join adjacent glyphs only. Keep the spaces between words and columns
+        // and leave out overlapping glyphs from this recovery rule.
+        if (!narrow || !sameBaseline || !sameHeight || gap < -0.25 || gap > tolerance) text += ' ';
+      }
+      text += item.str;
+      previous = item;
+    }
+    return text;
+  }).join('\n');
 }
 
 async function readExpenseInvoicePdf(bytes) {
@@ -117,14 +176,23 @@ async function readExpenseInvoicePdf(bytes) {
   try {
     const document = await loading.promise;
     if (document.numPages > MAX_PDF_PAGES) return { issue: 'too_many_pages' };
-    const pages = [];
+    const pages = [], glyphPages = [];
     for (let index = 1; index <= document.numPages; index++) {
       const page = await document.getPage(index);
       const { items } = await page.getTextContent();
       if (items.length > 12000) return { issue: 'unrecognized' };
       pages.push(visualText(items));
+      glyphPages.push(visualText(items, true));
     }
-    return readInvoicePages(pages);
+    const standard = readInvoicePages(pages);
+    if (!['unrecognized', 'issuer_unreadable', 'recipient_unreadable'].includes(standard.issue)) return standard;
+    const restored = readInvoicePages(glyphPages);
+    const recovered = !restored.issue ? restored : readElectronicACopies(glyphPages);
+    if (!recovered) return standard;
+    for (const field of ['issuerCuit', 'recipientCuit', 'number']) {
+      if (standard[field] && standard[field] !== recovered[field]) return standard;
+    }
+    return recovered;
   } catch {
     return { issue: 'invalid_pdf' };
   } finally {

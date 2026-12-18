@@ -2,7 +2,7 @@ import { moneyCents } from './sharedAllocations';
 
 export type PayableProviderLine = {
   projectId: string; projectName: string; collectionName: string; expenseId: string;
-  description: string; debt: number;
+  description: string; debt: number; item?: { thirdPartyPayoutRequired?: boolean };
 };
 
 export type PaymentExpenseTarget = Pick<PayableProviderLine, 'projectId' | 'collectionName' | 'expenseId'>;

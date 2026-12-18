@@ -18,6 +18,12 @@ registro histórico marcado pagado sin detalle, se conserva esa aclaración y no
 se presenta su pago de cero como deuda. No hay cambios de datos, consultas,
 permisos ni operaciones del servidor.
 
+### Autorizaciones de facturación y cobro
+
+Cada trabajo usa la autorización que se firmó más tarde y llegó a quedar aplicada. La vigencia se calcula por trabajo con la fecha de firma de la evidencia, incluso para duplicados históricos. Si dos firmas tienen exactamente la misma marca de tiempo, se desempata por el identificador de declaración para mantener un único resultado. La preparación de una solicitud avisa si los trabajos seleccionados ya tienen una autorización vigente. Una solicitud pendiente o anulada antes de aplicar conserva el destino anterior.
+
+Cuando la superposición es parcial, la declaración anterior sigue vigente sólo para los trabajos que todavía cubre. Los PDF y las referencias de facturas y pagos existentes se conservan. Si la última se revoca o vence, el gasto queda sin autorización vigente hasta una nueva firma. El pago de una factura previa exige que el emisor y la cuenta coincidan con los que respaldaron esa factura.
+
 ### Carga de facturas desde Mi proveedor
 
 En **Facturas**, el proveedor elige proyecto y trabajo, selecciona PDF/JPG/PNG de hasta 2 MB y pulsa **Cargar factura**. Se admite una carga únicamente si ese trabajo no tiene factura anterior, en `invoice`, `invoices` ni `sharedInvoices`. La disponibilidad no se decide por autor ni por estado de pago. Otros trabajos del mismo proyecto pueden tener sus propias facturas.

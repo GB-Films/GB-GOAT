@@ -176,7 +176,7 @@ try {
   const thirdParty = { ...simple('simple-authorized', [10], 'f'), thirdPartyAuthorizationId: 'simple-authority' };
   thirdParty.allocations[0].projectId = 'simple4';
   const party = { name: 'Emisor autorizado', cuit: '20333333334', holderCuit: '20333333334', cbu: '0000000000000000000000' };
-  await db.doc('providerPortalDeclarations/simple-authority').set({ providerId: 'simple', kind: 'third_party', status: 'active', proof: { complete: true, signedPdfSha256: 'test' }, contentHash: 'test', effectiveRoles: ['invoice', 'payment'], content: { termsVersion: 'third-party-v5', validity: 'until_revoked', party, workKeys: ['simple4/areaExpenses/work'] } });
+  await db.doc('providerPortalDeclarations/simple-authority').set({ providerId: 'simple', kind: 'third_party', status: 'active', proof: { complete: true, signedPdfSha256: 'test', signedAt: '2026-10-25T12:00:00Z' }, contentHash: 'test', effectiveRoles: ['invoice', 'payment'], content: { termsVersion: 'third-party-v5', validity: 'until_revoked', party, workKeys: ['simple4/areaExpenses/work'] } });
   await assert.rejects(call(request({ ...thirdParty, thirdPartyAuthorizationId: '' })), /requiere la declaración firmada y vigente/);
   await call(request(thirdParty));
   assert.deepEqual(await call(request(thirdParty)), { id: 'simple-authorized', status: 'active' });
@@ -185,7 +185,36 @@ try {
   const invalidScope = { ...simple('wrong-authority', [100], 'b'), thirdPartyAuthorizationId: 'simple-authority' };
   invalidScope.allocations[0].projectId = 'simple2';
   await assert.rejects(call(request(invalidScope)), /no incluye todos/);
-  console.log('Simple uploads: pending balances, no fiscal fiction, no payment/cost mutation, duplicate files, concurrency, legacy invoices, cancellation and admin boundary verified.');
+  const oldAuthorization = (await db.doc('providerPortalDeclarations/simple-authority').get()).data();
+  await db.doc('providerPortalDeclarations/pending-newer').set({ ...oldAuthorization, status: 'pending_signature', proof: { ...oldAuthorization.proof, signedAt: '2026-10-26T12:00:00Z' } });
+  const wrongBank = { ...party, cbu: '0000000000000000000001' };
+  await db.doc('providerPortalDeclarations/new-account').set({ ...oldAuthorization,
+    content: { ...oldAuthorization.content, party: wrongBank }, proof: { ...oldAuthorization.proof, signedAt: '2026-10-27T12:00:00Z' } });
+  const thirdPayment = { action: 'create', kind: 'payment', id: 'test-third-payment', providerId: 'simple', date: '2026-10-29',
+    total: 10, net: 10, payeeName: party.name, payeeCuit: party.cuit, method: 'transfer', account: party.cbu,
+    reference: 'third-payment', thirdPartyAuthorizationId: 'simple-authority',
+    file: { path: 'providerFinance/simple/test-third-payment/payment.pdf', testHash: '9'.repeat(64) },
+    allocations: [{ ...thirdParty.allocations[0], invoiceId: 'simple-authorized' }] };
+  await assert.rejects(call(request(thirdPayment)), /ya no está vigente para todos/);
+  await assert.rejects(call(request({ ...thirdPayment, thirdPartyAuthorizationId: 'new-account', account: wrongBank.cbu })), /otra cuenta autorizada/);
+  const wrongIssuer = { ...party, cuit: '20333333335', holderCuit: '20333333335' };
+  await db.doc('providerPortalDeclarations/new-issuer').set({ ...oldAuthorization,
+    content: { ...oldAuthorization.content, party: wrongIssuer }, proof: { ...oldAuthorization.proof, signedAt: '2026-10-28T12:00:00Z' } });
+  await assert.rejects(call(request({ ...thirdPayment, thirdPartyAuthorizationId: 'new-issuer', payeeCuit: wrongIssuer.cuit })), /no fue emitida por el titular/);
+  assert.deepEqual((await db.doc('providerFinancialRecords/simple-authorized').get()).data(), thirdInvoice);
+  assert.equal((await db.doc('providerFinancialRecords/test-third-payment').get()).exists, false);
+  await db.doc('providerPortalDeclarations/same-issuer-and-account').set({ ...oldAuthorization,
+    proof: { ...oldAuthorization.proof, signedAt: '2026-10-29T12:00:00Z' } });
+  const matchingThirdPayment = { ...thirdPayment, thirdPartyAuthorizationId: 'same-issuer-and-account' };
+  await call(request(matchingThirdPayment));
+  assert.deepEqual(await call(request(matchingThirdPayment)), { id: matchingThirdPayment.id, status: 'active' });
+  const settledThirdInvoice = (await db.doc('providerFinancialRecords/simple-authorized').get()).data();
+  assert.equal(settledThirdInvoice.thirdPartyAuthorizationId, 'simple-authority', 'the invoice retains its original declaration');
+  assert.equal(settledThirdInvoice.settlements[matchingThirdPayment.id].length, 1);
+  await db.doc('providerPortalDeclarations/same-issuer-and-account').update({ status: 'revoked' });
+  assert.deepEqual(await call(request(matchingThirdPayment)), { id: matchingThirdPayment.id, status: 'active' });
+  assert.equal((await db.doc('projects/simple4/areaExpenses/work').get()).data().paymentHistory.length, 1);
+  console.log('Simple uploads and current authorizations: financial scopes, duplicates, historical invoice accounts and original financial references verified.');
 
   // Private shared originals: authenticated admin download, immutable after commit.
   const path = 'providerFinance/supplier/staged/original.pdf';

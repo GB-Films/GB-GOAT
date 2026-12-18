@@ -129,7 +129,12 @@ export async function testSignedThirdParty({ db, deps, own, adminCall, signActua
       const input = { action: 'prepareThirdParty', providerId: original.providerId, attemptId: `reuse-details-${source}`,
         ...chosen.party, roles: ['invoice', 'payment'], workKeys: [workKey], responsibilityConfirmed: true };
       if (source === 'signed') await assert.rejects(own(input), /Ingresá el CBU o CVU/);
-      const next = await own({ ...input, cbu: chosen.party.cbu || original.content.party.cbu });
+      const request = { ...input, cbu: chosen.party.cbu || original.content.party.cbu };
+      let next = await own(request);
+      if (next.replacement) {
+        assert.equal(next.replacement.workCount, 1);
+        next = await own({ ...request, replacementConfirmation: next.replacement.confirmation });
+      }
       temporaryDeclarations.push(next.id);
       assert.equal(next.content.party.alias, alias);
       assert.deepEqual(next.content.workKeys, [workKey]);

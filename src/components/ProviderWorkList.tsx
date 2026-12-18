@@ -2,7 +2,7 @@ import { ChevronRight } from 'lucide-react';
 
 export type PortalWork = {
   key: string; projectId?: string; projectName?: string; description?: string; area?: string;
-  currency?: string; total: number; paid: number; markedPaidWithoutDetails?: boolean;
+  currency?: string; total: number; paid: number; markedPaidWithoutDetails?: boolean; thirdPartyAuthorizationLocked?: boolean;
   payments?: { id: string; amount: number; date?: string; detail?: string }[];
 };
 type Amounts = { currency: string; total: number; paid: number; balance: number; withoutDetails: boolean };

@@ -216,6 +216,11 @@ function signingPath(path, projectId, documentId, artifact) {
     fail("El archivo no pertenece al documento asignado.");
   return path;
 }
+function expenseHasRecordedPayment(item) {
+  return item?.paid === true || [...list(item?.paymentHistory), ...list(item?.sharedPaymentRecords)]
+    .some(payment => Number(payment?.amount) > 0);
+}
+
 function ownExpense(item, project, path) {
   if (isInternalBudgetEstimate(item)) return null;
   const [, projectId, collectionName, expenseId] = path.split("/");
@@ -248,6 +253,7 @@ function ownExpense(item, project, path) {
     invoiceRevision: item.portalInvoiceRevision || 0,
     invoiceCount: expenseInvoices(item).length,
     hasInvoice: expenseInvoices(item).length > 0 || list(item.sharedInvoices).length > 0,
+    thirdPartyAuthorizationLocked: expenseHasRecordedPayment(item),
     markedPaidWithoutDetails: item.paid === true && payments.length === 0,
     thirdPartyPayoutRequired: item.thirdPartyPayoutRequired === true,
     otherCount: list(item.otherReceipts).length,
@@ -274,4 +280,5 @@ module.exports = {
   expenseInvoices,
   signingPath,
   ownExpense,
+  expenseHasRecordedPayment,
 };
