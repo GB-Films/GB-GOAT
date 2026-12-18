@@ -47,6 +47,9 @@ function prepareChanges(expense, input, access, actor) {
     updates[key] = value;
   }
   if (!Object.keys(updates).length) fail('Dato de gasto no editable.');
+  if (expense.shootShare && [...amountFields, 'description'].some(key => key in updates && updates[key] !== expense[key])) {
+    fail('El concepto y el importe están vinculados al rodaje compartido.');
+  }
   const assignsProvider = Object.hasOwn(updates, 'providerId');
   if (assignsProvider !== Object.hasOwn(updates, 'providerName') || assignsProvider && (Boolean(updates.providerId) !== Boolean(updates.providerName)
     || Boolean(updates.providerId) && !validId(updates.providerId))) fail('Proveedor inválido.');

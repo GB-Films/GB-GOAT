@@ -73,6 +73,7 @@ export interface BudgetItem {
 }
 
 export interface AreaExpense extends Omit<BudgetItem, 'order'> {
+  shootShare?: { cents: number; count: number };
   invoiceIntakeSource?: 'ai';
   hasSharedExpensePayments?: boolean;
   subcategory?: string;

@@ -245,6 +245,7 @@ function ownExpense(item, project, path) {
     collectionName,
     projectName: text(project.name),
     description: text(item.description),
+    ...(item.shootShare ? { shootCount: item.shootShare.count } : {}),
     area: text(item.area),
     total: Number(item.total) || 0,
     currency: text(item.currency || "ARS", 3),

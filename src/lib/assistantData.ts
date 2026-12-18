@@ -4,6 +4,7 @@ import { db } from './firebase';
 import { normalizeEmail, normalizeSearchText } from './identity';
 import { buildAssistantCapabilities } from './assistantCapabilities';
 import type { AssistantProjectContext, AssistantProvider } from './assistantTools';
+import { withShootCosts } from './projectScopedData';
 import { calculateProjectFinance } from './projectFinance';
 import { expensePayableEntries } from './expensePayees';
 import { readAuthorizedProject, readProjectCommercial } from './projectCommercial';
@@ -120,6 +121,7 @@ export const loadAssistantProjectContext = async ({
       scoped && !scoped.admin ? readScopedCash(projectId) : readProjectCashMovements(db, projectId, normalizedEmail),
     ]);
 
+    if (!scoped) project = await withShootCosts(project);
     const canSeeCollaborators = capabilities.can.manageCollaborators
       || capabilities.can.assignCollaboratorAreas
       || capabilities.tabs.includes('permisos');
@@ -149,6 +151,7 @@ export const loadAssistantProjectContext = async ({
         areaExpenseSubcategories: project.areaExpenseSubcategories && typeof project.areaExpenseSubcategories === 'object'
           ? project.areaExpenseSubcategories
           : {},
+        shootRevision: project.shootRevision, shootCosts: project.shootCosts,
         categoryBudgets: project.categoryBudgets || {},
         areaExpenseSubcategoryBudgets: project.areaExpenseSubcategoryBudgets && typeof project.areaExpenseSubcategoryBudgets === 'object'
           ? project.areaExpenseSubcategoryBudgets
@@ -182,7 +185,7 @@ export const loadAssistantProjectFinance = async (projectId: string, actor: { ui
       scoped ? scoped.budgetItems : getDocs(collection(db, 'projects', projectId, 'budgetItems')).then(snap => mapDocs(snap.docs)),
       scoped ? scoped.areaExpenses : getDocs(collection(db, 'projects', projectId, 'areaExpenses')).then(snap => mapDocs(snap.docs)),
     ]);
-    const finance = calculateProjectFinance(project, budgetItems, areaExpenses);
+    const finance = calculateProjectFinance(scoped ? project : await withShootCosts(project), budgetItems, areaExpenses);
     const projectName = String(project.name || 'Proyecto sin nombre');
     const payableLines: AssistantPayableLine[] = finance.entries.flatMap(({ item, source }) =>
       expensePayableEntries(item).map(({ onlyReimbursement, ...line }) => ({
