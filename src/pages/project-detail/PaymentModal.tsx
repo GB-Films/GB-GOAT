@@ -161,6 +161,21 @@ export function PaymentModal({
   const [amountInput, setAmountInput] = useState('');
   const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
   const [paymentError, setPaymentError] = useState('');
+  const [historicalPreview, setHistoricalPreview] = useState<{ key: string; amountCents: number; date: string }>();
+  const workCollection = item?.__paymentCollection || paymentType;
+  const historicalKey = `${projectId}/${workCollection}/${item?.id}`;
+  useEffect(() => {
+    setHistoricalPreview(undefined);
+    if (!isOpen || !projectId || workCollection !== 'areaExpenses' || !item?.id || item?.paid
+      || !item?.thirdPartyPayoutRequired || uploadAccessScope !== 'global_admin') return;
+    let current = true;
+    void providerFinanceRequest({ action: 'previewHistoricalPaymentReconciliation', projectId, collectionName: workCollection, itemId: item.id })
+      .then(response => {
+        const preview = response as { available?: boolean; amountCents: number; date: string };
+        if (current && preview.available) setHistoricalPreview({ key: historicalKey, amountCents: preview.amountCents, date: preview.date });
+      }).catch(() => {});
+    return () => { current = false; };
+  }, [historicalKey, isOpen, projectId, workCollection, item?.id, item?.paid, item?.thirdPartyPayoutRequired, uploadAccessScope]);
   const [cashSelected, setCashSelected] = useState(false);
   const [cashReceiptNotice, setCashReceiptNotice] = useState('');
   const [openedCashDelivery, setOpenedCashDelivery] = useState('');
@@ -245,6 +260,7 @@ export function PaymentModal({
   const totalPaid = totalPaidCents / 100;
   const balance = (toMoneyCents(item.total) - totalPaidCents) / 100;
   const collectionName: PaymentCollection = item.__paymentCollection || paymentType;
+  const canReconcileHistorical = historicalPreview?.key === historicalKey && historicalPreview.amountCents === toMoneyCents(balance);
 
   const cancelOwnPayment = async (payment: Payment, index: number) => {
     if (!projectId || collectionName !== 'areaExpenses' || !payment.correctionVersion || !canCorrectOwnPayments
@@ -695,6 +711,26 @@ export function PaymentModal({
             </div>
           </div>
 
+          {canReconcileHistorical && historicalPreview && (
+              <div className="space-y-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">
+                <p>Conciliación histórica del {formatDate(historicalPreview.date)} por ${(historicalPreview.amountCents / 100).toLocaleString('es-AR', { minimumFractionDigits: 2 })}.</p>
+                {paymentError && <p role="alert" className="text-rose-700">{paymentError}</p>}
+                <button type="button" disabled={isSubmittingPayment} className="rounded-lg bg-blue-700 px-3 py-2 font-semibold text-white disabled:opacity-50"
+                  onClick={async () => {
+                    if (!window.confirm('¿Confirmás aplicar los pagos históricos documentados a esta rendición? Esta acción actualiza el saldo en GOAT.')) return;
+                    setPaymentError('');
+                    setIsSubmittingPayment(true);
+                    try {
+                      await providerFinanceRequest({ action: 'reconcileHistoricalPayment', projectId, collectionName, itemId: item.id, confirmed: true });
+                      onClose();
+                    } catch (error) {
+                      setPaymentError(error instanceof Error ? error.message : 'No se pudo registrar la conciliación.');
+                    } finally {
+                      setIsSubmittingPayment(false);
+                    }
+                  }}>{isSubmittingPayment ? 'Verificando comprobantes…' : 'Conciliar pago histórico'}</button>
+              </div>
+            )}
           {item.thirdPartyPayoutRequired && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><p className="mb-2">Este trabajo tiene una cuenta de cobro autorizada.</p>{canManagePayments && balance > 0 && uploadAccessScope === 'global_admin' && projectId && item.providerId && <ProviderProfileButton providerId={item.providerId} nested paymentTarget={{ projectId, collectionName, expenseId: item.id }}>Registrar pago</ProviderProfileButton>}</div>}
           {canManagePayments && !item.thirdPartyPayoutRequired && (balance > 0 || isSubmittingPayment || Boolean(paymentError)) && (
             <form onSubmit={async (e) => {
