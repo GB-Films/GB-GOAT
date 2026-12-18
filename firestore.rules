@@ -400,7 +400,11 @@ service cloud.firestore {
       // Resolve the same role once to keep valid payment appends below the rule expression limit.
       let admin = isProjectAdmin(projectId);
       let changed = request.resource.data.diff(resource.data).affectedKeys();
-      return !changed.hasAny(['invoicePdfChecks']) && preservesSharedSupplierRecords() && ((admin
+      return !changed.hasAny(['invoicePdfChecks', 'shootShare'])
+        && (!('shootShare' in resource.data) || !changed.hasAny([
+          'projectId', 'area', 'subcategory', 'description', 'total', 'unitPrice', 'quantity', 'economicNature'
+        ]))
+        && preservesSharedSupplierRecords() && ((admin
           && validProviderBindingOnUpdate(changed)
           && (preservesPaidExpenseIdentity(changed)
             || validUnpaidAmountCorrection(projectId, 'areaExpenses', expenseId)
@@ -1610,17 +1614,18 @@ service cloud.firestore {
       );
       allow get: if isProjectAdmin(projectId);
       allow create: if isAppAdmin() && request.resource.data.createdBy == request.auth.uid
-        && !request.resource.data.keys().hasAny(['generalCashDeliveryBlockedEmails', 'cashSubdeliveryRevision'])
+        && !request.resource.data.keys().hasAny(['generalCashDeliveryBlockedEmails', 'cashSubdeliveryRevision', 'shootRevision', 'shootAreas', 'shootCosts'])
         && !request.resource.data.keys().hasAny(commercialFieldNames().concat(['teamOnboardingBlockedEmails']))
         && validTeamTargets(request.resource.data.get('collaboratorEmails', []));
-      allow update: if !request.resource.data.diff(resource.data).affectedKeys().hasAny(['teamOnboardingBlockedEmails'])
+      allow update: if !request.resource.data.diff(resource.data).affectedKeys().hasAny(['teamOnboardingBlockedEmails', 'shootRevision', 'shootAreas', 'shootCosts'])
+        && (!('shootAreas' in resource.data) || request.resource.data.get('activeAreas', []).hasAll(resource.data.shootAreas))
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['createdBy']) || teamOwnerTargetReady(request.resource.data.createdBy))
         && validTeamTargets(request.resource.data.get('collaboratorEmails', []).removeAll(resource.data.get('collaboratorEmails', [])))
         && preservesSharedExpenseManagement(projectId)
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['generalCashDeliveryBlockedEmails', 'cashSubdeliveryRevision'])
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(commercialFieldNames()) && (isProjectAdmin(projectId)
         || canUpdateProjectOperations(projectId));
-      allow delete: if isAppAdmin()
+      allow delete: if isAppAdmin() && !('shootRevision' in resource.data)
         && !exists(/databases/$(database)/documents/providerFinanceProjectIndex/$(projectId));
 
       match /collaborators/{email} {
@@ -1667,7 +1672,7 @@ service cloud.firestore {
         // Expense documents contain private payment and invoice data. Scoped
         // collaborators receive the projection from manageProviderFinance.
         allow get: if isProjectAdmin(projectId);
-        allow create: if !request.resource.data.keys().hasAny(['sharedInvoices', 'sharedReceipts', 'sharedPaymentIds', 'sharedPaymentRecords', 'thirdPartyPayoutRequired', 'invoicePdfChecks']) && (isProjectAdmin(projectId)
+        allow create: if !request.resource.data.keys().hasAny(['sharedInvoices', 'sharedReceipts', 'sharedPaymentIds', 'sharedPaymentRecords', 'thirdPartyPayoutRequired', 'invoicePdfChecks', 'shootShare']) && (isProjectAdmin(projectId)
           || canWriteAreaExpense(projectId, request.resource.data.area, request.resource.data.subcategory))
             && validProviderBindingOnCreate()
             && request.resource.data.createdBy == request.auth.uid
@@ -1677,7 +1682,7 @@ service cloud.firestore {
             && request.resource.data.paymentAuthorIds == []
           ;
         allow update: if canUpdateProjectAreaExpense(projectId, expenseId);
-        allow delete: if hasNoSharedSupplierRecords() && (canDeleteAreaExpenseWithPayment(projectId) || canDeleteClearedExpense(projectId, 'areaExpenses', expenseId));
+        allow delete: if !('shootShare' in resource.data) && hasNoSharedSupplierRecords() && (canDeleteAreaExpenseWithPayment(projectId) || canDeleteClearedExpense(projectId, 'areaExpenses', expenseId));
       }
 
       match /expenses/{expenseId} {

@@ -186,6 +186,11 @@ function createAreaStructureChange({ db, timestamp }) {
       const relocated = new Map([...patches].filter(([id, patch]) => {
         const old = rowsById.get(id); return old.area !== patch.area || clean(old.subcategory) !== patch.subcategory;
       }));
+      if ([...relocated.keys()].some(id => rowsById.get(id).shootShare)) fail('No se puede mover una fila de rodaje compartido.');
+      if (!expenseMode && !sameGroup && project.shootRevision) {
+        const costs = await tx.get(root.collection('shootCosts').where('area', '==', fromArea));
+        if (costs.docs.some(doc => clean(doc.data().subcategory) === fromSubcategory)) fail('Esta subcategoría contiene gastos de rodaje compartido.');
+      }
       const collaborators = !expenseMode && !sameGroup ? await tx.get(root.collection('collaborators').limit(301)) : null;
       if (collaborators?.size > 300) fail('Hay demasiados permisos para este cambio.');
       const cash = relocated.size ? await tx.get(root.collection('cashMovements').limit(2001)) : null;

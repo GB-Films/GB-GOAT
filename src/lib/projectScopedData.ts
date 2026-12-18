@@ -1,6 +1,12 @@
 import { providerFinanceRequest } from './providerFinance';
 import type { AreaExpense, BudgetItem, CashMovement, Collaborator } from '../pages/project-detail/types';
 
+export async function withShootCosts(project: any) {
+  if (!project.shootRevision) return project;
+  const { costs } = await providerFinanceRequest({ action: 'shootCosts', projectId: project.id }) as { costs: import('./projectFinance').ShootCost[] };
+  return { ...project, shootCosts: costs };
+}
+
 export function projectAttachmentLink(projectId: string, collectionName: string, itemId: string, kind: string, fileId?: string) {
   return 'goat-file:' + encodeURIComponent(JSON.stringify({ projectId, collectionName, itemId, kind, fileId }));
 }

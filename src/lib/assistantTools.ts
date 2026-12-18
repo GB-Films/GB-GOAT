@@ -30,7 +30,7 @@ import { storage } from './firebase';
 import { getExpenseInvoices } from './invoices';
 import { sanitizeFileName } from './files';
 import { validateMaxUploadSize } from './uploadLimits';
-import { calculateProjectResult, calculateProjectFinance } from './projectFinance';
+import { expenseCost, incomingCost, shootCosts, calculateProjectResult, calculateProjectFinance } from './projectFinance';
 import { getSubcategoryBudgetCapacity } from './subcategoryBudget';
 import { getCategoryBudget, getAssignedBudgetTotal, resolveCategoryBudget, renamedCategoryBudgets, removedCategoryBudgets } from './categoryBudgets';
 import { collection, doc, getDocs, runTransaction, serverTimestamp } from 'firebase/firestore';
@@ -128,6 +128,8 @@ export type AssistantProjectContext = {
     status?: string;
     budgetTotal?: number;
     budgetRevision?: number;
+    shootRevision?: number;
+    shootCosts?: import('./projectFinance').ShootCost[];
     categoryBudgets?: Record<string, number>;
     shootingStartDate?: string;
     shootingEndDate?: string;
@@ -377,7 +379,7 @@ export const buildAssistantTools = ({
         const budgetItems = visibleBudgetItems(context);
         const areaExpenses = visibleAreaExpenses(context);
         const budgetTotal = scopedAssignedBudget(context);
-        const expenseTotal = areaExpenses.reduce((total, item) => total + (Number(item.total) || 0), 0);
+        const expenseTotal = areaExpenses.reduce((total, item) => total + expenseCost(item), incomingCost(context.meta));
         const finance = calculateProjectFinance({ ...context.meta, activeAreas: context.activeAreas }, budgetItems, areaExpenses);
         const paidTotal = finance.paid;
         return {
@@ -476,16 +478,18 @@ export const buildAssistantTools = ({
         const assigned = visibleBudgetItems(context).filter((item) => item.area === scope.area);
         const expenses = visibleAreaExpenses(context).filter((item) => item.area === scope.area);
         const groups = new Map<string, { subcategoria: string; gastado: number; gastos: number }>();
-        expenses.forEach((expense) => {
+        const costs = [...expenses, ...shootCosts(context.meta).filter(row => row.area === scope.area)
+          .map(row => ({ subcategory: row.subcategory, total: row.amount }))];
+        costs.forEach((expense) => {
           const subcategory = cleanAreaExpenseSubcategory(expense.subcategory);
           const key = subcategory || 'sin-subcategoria';
           const current = groups.get(key) || { subcategoria: subcategory || 'Sin subcategoría', gastado: 0, gastos: 0 };
-          current.gastado = round2(current.gastado + (Number(expense.total) || 0));
+          current.gastado = round2(current.gastado + expenseCost(expense));
           current.gastos += 1;
           groups.set(key, current);
         });
         const assignedTotal = scopedAssignedBudget(context, scope.area);
-        const spentTotal = expenses.reduce((total, item) => total + (Number(item.total) || 0), 0);
+        const spentTotal = costs.reduce((total, item) => total + expenseCost(item), 0);
         return {
           proyecto: context.projectName || context.projectId,
           area: scope.area,
@@ -493,7 +497,7 @@ export const buildAssistantTools = ({
           gastado: round2(spentTotal),
           saldo: round2(assignedTotal - spentTotal),
           partidas: assigned.length,
-          gastosCargados: expenses.length,
+          gastosCargados: costs.length,
           puedeEditar: scope.canEditArea ? 'area completa' : scope.inheritsSubcategories ? { excepto: scope.excludedSubcategories } : scope.canEditSubcategories,
           subcategorias: Array.from(groups.values()),
         };

@@ -39,6 +39,7 @@ function createDeleteUnpaidAreaExpense({ db, timestamp }) {
       if (!row) fail('La fila ya fue eliminada. Actualizá la página.');
       if (!canDelete(access, row)) fail('No tenés permiso para eliminar esta fila o sus documentos.', 'permission-denied');
       if (!list(access.project.activeAreas).includes(row.area)) fail('La gestión de esta fila cambió. Actualizá la página.');
+      if (row.shootShare) fail('No se puede eliminar un gasto repartido entre proyectos.');
       if (hasPayments(row)) fail('No se puede eliminar la fila: tiene pagos registrados. Revisá Gestión de pagos.');
       if (['sharedInvoices', 'sharedReceipts'].some(field => row[field] != null && !Array.isArray(row[field]))) fail('Administración debe revisar los documentos vinculados antes de eliminar la fila.');
       const cash = await tx.get(db.collection(`projects/${scope.projectId}/cashMovements`).where('itemId', '==', scope.itemId).limit(501));

@@ -14,6 +14,17 @@ export type ProjectExpenseEntry<T = any> = {
 
 export const getItemTotal = (item: any) => Number(item?.total) || 0;
 
+export type ShootCost = { id: string; area: string; subcategory: string; amount: number;
+  description?: string; source?: { id: string; name: string }; total?: number };
+
+export const expenseCost = (row: any) => row.shootShare ? row.shootShare.cents / 100 : getItemTotal(row);
+export function shootCosts(project: any): ShootCost[] {
+  return project?.shootRevision && Array.isArray(project.shootCosts) ? project.shootCosts : [];
+}
+export function incomingCost(project: any, area?: string) {
+  return shootCosts(project).reduce((sum, row) => !area || row.area === area ? sum + row.amount : sum, 0);
+}
+
 export const getPaymentTotal = (item: any) => {
   const history = Array.isArray(item?.paymentHistory) ? item.paymentHistory : [];
   return history.reduce((total: number, payment: any) => total + (Number(payment?.amount) || 0), 0);
@@ -42,6 +53,7 @@ export const calculateProjectResult = (project: any, budgetItems: any[], areaExp
   const configuredCategories = Array.isArray(project?.categories) ? project.categories : [];
   const categories = Array.from(new Set([
     ...configuredCategories,
+    ...shootCosts(project).map(row => row.area),
     ...budgetItems.map((item) => item?.area).filter(Boolean),
     ...areaExpenses.map((item) => item?.area).filter(Boolean),
     ...Object.keys(categoryBudgetMap(project)),
@@ -52,7 +64,7 @@ export const calculateProjectResult = (project: any, budgetItems: any[], areaExp
       const actual = areaExpenses
         .filter(item => !isInternalBudgetEstimate(item))
         .filter((item) => item?.area === area)
-        .reduce((total, item) => total + getItemTotal(item), 0);
+        .reduce((total, item) => total + expenseCost(item), incomingCost(project, area));
       const hasInternalGlobal = budgetItems.some(item => item?.area === area && isInternalBudgetEstimate(item));
       return { area, total: hasInternalGlobal ? assigned : actual > 0 ? actual : assigned };
     })
@@ -94,7 +106,7 @@ export const calculateProjectFinance = (project: any, budgetItems: any[], areaEx
   const committedBudget = getAssignedBudgetTotal(project, budgetItems);
   const budgetTotal = operatingBudget(project, committedBudget);
   const entries = getProjectExpenseEntries(project, budgetItems, areaExpenses);
-  const spent = entries.reduce((total, entry) => total + getItemTotal(entry.item), 0);
+  const spent = entries.reduce((total, entry) => total + expenseCost(entry.item), incomingCost(project));
   const paid = entries.reduce((total, entry) => total + getCompanyPaid(entry.item), 0);
   const debt = entries.reduce((total, entry) => total + getItemDebt(entry.item), 0);
   const reimbursementDebt = entries.reduce((total, entry) => total + getItemReimbursementBalance(entry.item), 0);

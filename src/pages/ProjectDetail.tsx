@@ -51,7 +51,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd';
 import { cn } from '../lib/utils';
 import { AreaBudgetSummary } from './project-detail/AreaBudgetSummary';
-import { expenseGroupCollapsed, searchedExpenseAreas } from '../lib/expenseSearchView';
+import { expenseGroupCollapsed, matchesShootCost, searchedExpenseAreas } from '../lib/expenseSearchView';
 import { CategoryBudgetDialog } from './project-detail/CategoryBudgetDialog';
 import { categoryBudgetMap, directCategoryBudget, getCategoryBudget, getAssignedBudgetTotal, resolveCategoryBudget, renamedCategoryBudgets, categoryBudgetExportRows } from '../lib/categoryBudgets';
 import { saveCategoryBudget, validateCategoryBudgetReplacement } from '../lib/categoryBudgetStore';
@@ -110,7 +110,9 @@ import {
   normalizeAllowedTabs,
   normalizeProjectRole,
 } from '../lib/projectAccess';
-import { calculateProjectResult, getPaymentTotal } from '../lib/projectFinance';
+import { IncomingShares, LocalShare, ShootDialog, type ShootDialogState } from './project-detail/SharedShoot';
+import { withShootCosts } from '../lib/projectScopedData';
+import { expenseCost, incomingCost, shootCosts, calculateProjectResult, getPaymentTotal } from '../lib/projectFinance';
 import { isInternalBudgetEstimate } from '../lib/internalBudgetEstimate';
 import { resolveResultIncidences } from '../lib/resultIncidences';
 import { filterProviderBalances } from '../lib/providerPaymentStatus';
@@ -719,6 +721,7 @@ export default function ProjectDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user, profile } = useAuth();
+  const [shootDialog, setShootDialog] = useState<ShootDialogState | null>(null);
   const [project, setProject] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [reloadAttempt, setReloadAttempt] = useState(0);
@@ -938,7 +941,9 @@ export default function ProjectDetail() {
           const canReadCommercial = owner || isGlobalAdmin || colSnapshot.data()?.role === 'admin';
           const hydrated = await readProjectCommercial(db, { id: docSnap.id, ...data }, canReadCommercial);
           if (cancelled) return;
-          setProject(hydrated);
+          const projectWithCosts = await withShootCosts(hydrated);
+          if (cancelled) return;
+          setProject(projectWithCosts);
 
           if (data.activeAreas) {
             setActiveAreas(data.activeAreas);
@@ -987,10 +992,18 @@ export default function ProjectDetail() {
       console.error('Error watching area structure:', error);
       setProjectLoadError('No se pudo mantener actualizada la estructura o tus permisos. Volvé a intentar.');
     };
+    let shootRead = 0;
     const stopProject = onSnapshot(doc(db, 'projects', id), snapshot => {
       if (cancelled) return;
       if (!snapshot.exists()) { setProjectLoadError('El proyecto ya no está disponible.'); return; }
-      rootData = snapshot.data(); applyPermissions();
+      const latest = snapshot.data();
+      if (latest.shootRevision && latest.shootRevision !== rootData?.shootRevision) {
+        const request = ++shootRead;
+        void withShootCosts({ id, shootRevision: latest.shootRevision }).then(view => {
+          if (!cancelled && request === shootRead) setProject((current: any) => current?.id === id ? { ...current, ...view } : current);
+        }).catch(failed);
+      }
+      rootData = latest; applyPermissions();
       const patch = liveAreaProjectPatch(rootData), revision = Number(patch.budgetRevision) || 0;
       if (revision < structureRevision.current) return;
       structureRevision.current = revision;
@@ -1739,6 +1752,10 @@ export default function ProjectDetail() {
   };
 
   const removeActiveArea = async (areaName: string) => {
+    if (areaExpenses.some(item => item.area === areaName && item.shootShare) || incomingCost(project, areaName) > 0) {
+      alert('Esta área tiene gastos de rodaje compartido y debe quedar activa.');
+      return;
+    }
     if (areaHasSharedSupplierRecords(areaName)) { alert(sharedAreaMessage); return; }
     if (!confirm(`¿Estás seguro de que deseas desactivar la gestión del área "${areaName}"? Los gastos registrados no se borrarán pero no se verán aquí.`)) return;
     
@@ -1762,6 +1779,10 @@ export default function ProjectDetail() {
       const baselineProject = await getDocFromServer(projectRef);
       if (!baselineProject.exists()) throw new Error('PROJECT_MISSING');
       const baselineData = baselineProject.data();
+      if (safeArray(baselineData.shootAreas).includes(areaName)) {
+        alert('Esta área tiene gastos de rodaje compartido y no se puede eliminar.');
+        return;
+      }
       const baselineActiveAreas = safeArray(baselineData.activeAreas);
       if (!baselineActiveAreas.includes(areaName)) throw new Error('AREA_CHANGED');
 
@@ -1904,7 +1925,7 @@ export default function ProjectDetail() {
   const getAreaSpent = (area: string, excludeExpenseId?: string) => {
     return areaExpenses
       .filter(item => item.area === area && item.id !== excludeExpenseId)
-      .reduce((acc, item) => acc + (Number(item.total) || 0), 0);
+      .reduce((acc, item) => acc + expenseCost(item), incomingCost(project, area));
   };
 
   const getAreaExpenseBudgetWarning = (area: string, nextTotal: number, excludeExpenseId?: string) => {
@@ -1926,6 +1947,10 @@ export default function ProjectDetail() {
   const addAreaExpense = async (area: string, subcategory = '') => {
     const cleanSubcategory = cleanAreaExpenseSubcategory(subcategory);
     if (!id || !canEditAreaSubcategory(area, cleanSubcategory)) return;
+    if (project?.shootRevision) {
+      setShootDialog({ scope: loadScope, area, subcategory: cleanSubcategory });
+      return;
+    }
     const groupExpenses = areaExpenses.filter((expense) => (
       expense.area === area
       && cleanAreaExpenseSubcategory(expense.subcategory) === cleanSubcategory
@@ -2028,7 +2053,7 @@ export default function ProjectDetail() {
       const nextSubcategory = submittedUpdates.subcategory !== undefined ? submittedUpdates.subcategory : currentExpense.subcategory;
       if (!canEditAreaExpense(currentExpense) || !canEditAreaSubcategory(nextArea, nextSubcategory)) { if (propagateFailure) throw new Error('No tenés permiso para editar este gasto.'); return; }
       const nextTotal = submittedUpdates.total !== undefined ? Number(submittedUpdates.total) : Number(currentExpense.total) || 0;
-      const budgetWarning = getAreaExpenseBudgetWarning(nextArea, nextTotal, expenseId);
+      const budgetWarning = getAreaExpenseBudgetWarning(nextArea, currentExpense.shootShare ? expenseCost(currentExpense) : nextTotal, expenseId);
       if (!isProjectAdmin) {
         const saved = await editScopedAreaExpense(id, expenseId, currentExpense.updatedAt, submittedUpdates, confirmedPaidEdit);
         if (structureScope.current !== loadScope) return;
@@ -3760,7 +3785,8 @@ export default function ProjectDetail() {
         .filter((item) => hasFullAreaAccess || canSeeAreaSubcategory(item.area, item.subcategory))
         .sort((a, b) => getDateTimestamp(b.updatedAt || b.createdAt) - getDateTimestamp(a.updatedAt || a.createdAt));
       const expenses = allExpenses.filter(matchesAreaExpenseSearch);
-      const spent = allExpenses.reduce((acc, item) => acc + (Number(item.total) || 0), 0);
+      const incoming = shootCosts(project).filter(cost => cost.area === area);
+      const spent = allExpenses.reduce((acc, item) => acc + expenseCost(item), incomingCost(project, area));
       const visibleAssigned = hasFullAreaAccess ? assigned : 0;
       const balance = visibleAssigned - spent;
       const usedPercent = visibleAssigned > 0 ? Math.min(100, (spent / visibleAssigned) * 100) : 0;
@@ -3772,9 +3798,13 @@ export default function ProjectDetail() {
       ]));
       // Compute balances from every authorized expense, even when a search hides some rows.
       const subtotals = new Map<string, number>();
+      for (const cost of incoming) {
+        const key = normalizeAreaExpenseSubcategory(cost.subcategory);
+        subtotals.set(key, (subtotals.get(key) || 0) + cost.amount);
+      }
       for (const expense of allExpenses) {
         const key = normalizeAreaExpenseSubcategory(expense.subcategory);
-        subtotals.set(key, (subtotals.get(key) || 0) + (Number(expense.total) || 0));
+        subtotals.set(key, (subtotals.get(key) || 0) + expenseCost(expense));
       }
       const unassignedTotal = subtotals.get(normalizeAreaExpenseSubcategory('')) || 0;
       const unassignedExpenses = sortAreaExpenses(
@@ -3838,6 +3868,7 @@ export default function ProjectDetail() {
 
       return {
         area,
+        incoming: incoming.filter(cost => matchesShootCost(cost, searchTerm)),
         assigned: delegatedAssigned,
         areaAssigned: visibleAssigned,
         subcategoryAssigned: visibleSubcategoryBudget,
@@ -3849,7 +3880,7 @@ export default function ProjectDetail() {
         hasSubcategories: knownSubcategories.length > 0,
       };
     })
-  ), [areaExpenseSearch, areaExpenseSort, areaExpenseSubcategoriesByArea, displayedAreaExpenses, budgetItems, isProjectAdmin, project?.categoryBudgets, project?.areaExpenseSubcategories, project?.areaExpenseSubcategoryBudgets, userAllowedSubcategories, userPermissions, visibleCategoryKey]);
+  ), [areaExpenseSearch, areaExpenseSort, areaExpenseSubcategoriesByArea, displayedAreaExpenses, budgetItems, isProjectAdmin, project?.shootCosts, project?.categoryBudgets, project?.areaExpenseSubcategories, project?.areaExpenseSubcategoryBudgets, userAllowedSubcategories, userPermissions, visibleCategoryKey]);
 
   const searchedRows = searchedExpenseAreas<(typeof areaDashboardRows)[number]>(areaDashboardRows, selectedVisibleAreas, areaExpenseSearchTerm);
   // Filter only the visible lists. Keep area budgets and their balances independent of payment status.
@@ -3861,7 +3892,7 @@ export default function ProjectDetail() {
     })).filter(group => group.expenses.length);
     return { ...row, expenses, subcategoryGroups };
   }).filter(row => row.expenses.length);
-  const visibleExpenseCount = selectedAreaDashboardRows.reduce((count, row) => count + row.expenses.length, 0);
+  const visibleExpenseCount = selectedAreaDashboardRows.reduce((count, row) => count + row.expenses.length + (areaFilter === 'all' ? row.incoming.length : 0), 0);
   const areaDashboardTotals = searchedRows.reduce((acc, row) => ({
     assigned: acc.assigned + row.assigned,
     spent: acc.spent + row.spent,
@@ -4006,7 +4037,8 @@ export default function ProjectDetail() {
         Mover gasto
       </button>
     );
-  const areaExpenseDetailsBlock = (expense: AreaExpense, amount = false) => {
+  const areaExpenseDetailsBlock = (expense: AreaExpense, amount = false, provider = false) => {
+    if (expense.shootShare && !provider) return 'El importe y el concepto se comparten entre proyectos.';
     if (!canEditAreaExpense(expense)) return 'Tu cuenta tiene acceso de sólo lectura para esta fila.';
     if (!isProjectAdmin) return canEditScopedExpenseDetails(expense, user?.uid || '', currentUserEmail)
       ? undefined : 'La fila tiene pagos de otra persona o sin autoría verificable.';
@@ -4016,7 +4048,7 @@ export default function ProjectDetail() {
   const canOrganizeArea = (area: string) => canOrganizeProjectArea(isProjectAdmin, userPermissions, area);
   const canOrganizeSubcategory = (area: string, subcategory: string) => canOrganizeProjectSubcategory(isProjectAdmin, userPermissions, area, subcategory);
   const canDeleteAreaExpense = (expense?: any | null) => {
-    if (!expense || !canEditAreaExpense(expense)) return false;
+    if (!expense || expense.shootShare || !canEditAreaExpense(expense)) return false;
     return canDeleteUnpaidAreaExpense(expense, isProjectAdmin);
   };
   const canEditPaymentDateForItem = (item?: any | null, collectionName?: PaymentCollection) => {
@@ -4775,7 +4807,8 @@ export default function ProjectDetail() {
         Unidad: item.unit || '',
         Cantidad: item.quantity || 0,
         'P Unitario': item.unitPrice || 0,
-        Total: item.total || 0,
+        Total: expenseCost(item),
+        'Total compartido': item.shootShare ? item.total : '',
         'Fecha Pago': item.paymentDate ? formatDate(item.paymentDate) : '',
         'Rodaje a Pago': getPaymentLeadTimeLabel(item.paymentDate, getShootingEndDate(project)),
         Pagado: paid,
@@ -4788,10 +4821,14 @@ export default function ProjectDetail() {
       };
     });
 
+    const exportRows = [...rows, ...shootCosts(project).map(cost => ({
+      Area: cost.area, Subcategoria: cost.subcategory, Descripcion: cost.description || 'Rodaje compartido',
+      Total: cost.amount, 'Total compartido': cost.total ?? '', Pagado: 0, Deuda: 0,
+    }))];
     if (format === 'csv') {
-      downloadCsv(rows, `gestion_por_areas_${project?.name || 'proyecto'}.csv`);
+      downloadCsv(exportRows, `gestion_por_areas_${project?.name || 'proyecto'}.csv`);
     } else {
-      downloadXlsx(rows, 'Gestion por Areas', `gestion_por_areas_${project?.name || 'proyecto'}.xlsx`);
+      downloadXlsx(exportRows, 'Gestion por Areas', `gestion_por_areas_${project?.name || 'proyecto'}.xlsx`);
     }
   };
 
@@ -4901,14 +4938,14 @@ export default function ProjectDetail() {
               || canSeeAreaSubcategory(item.area, item.subcategory)
             )
           ))
-          .reduce((acc, item) => acc + (Number(item.total) || 0), 0);
+          .reduce((acc, item) => acc + expenseCost(item), incomingCost(project, area));
         const balance = assigned - spent;
         const usedPercent = assigned > 0 ? Math.min(100, (spent / assigned) * 100) : 0;
 
         return { area, assigned, spent, balance, usedPercent, actualCost: isProjectAdmin && spent === 0 ? assigned : spent };
       })
       .filter((row) => row.assigned > 0 || row.spent > 0 || !isProjectAdmin);
-  }, [areaExpenses, areaExpenseSubcategoriesByArea, budgetItems, categories, isProjectAdmin, project?.categoryBudgets, project?.areaExpenseSubcategoryBudgets, userAllowedSubcategories, userPermissions]);
+  }, [areaExpenses, areaExpenseSubcategoriesByArea, budgetItems, categories, isProjectAdmin, project?.shootCosts, project?.categoryBudgets, project?.areaExpenseSubcategoryBudgets, userAllowedSubcategories, userPermissions]);
 
   const areaSummaryTotals = React.useMemo(() => {
     const totals = areaSummaryRows.reduce((acc, row) => ({
@@ -4938,11 +4975,11 @@ export default function ProjectDetail() {
     ? budgetItems.length
     : budgetItems.filter((item) => safeArray(userPermissions?.allowedCategories).includes(item.area)).length
       + userAllowedSubcategories.length;
-  const summaryAreaExpenseCount = isProjectAdmin
+  const summaryAreaExpenseCount = shootCosts(project).length + (isProjectAdmin
     ? areaExpenses.length
     : areaExpenses.filter((item) => (
         canSeeAreaSubcategory(item.area, item.subcategory)
-      )).length;
+      )).length);
   const locationValue = locationDraft || project?.location || '';
   const mapsSearchUrl = buildGoogleMapsLink(locationValue);
   const mapsEmbedUrl = buildGoogleMapsEmbedLink(locationValue);
@@ -5515,6 +5552,14 @@ export default function ProjectDetail() {
         )}
       </AnimatePresence>
 
+      {id && shootDialog?.scope === loadScope && <ShootDialog projectId={id} projectName={project.name} state={shootDialog}
+        close={() => setShootDialog(null)} saved={source => {
+          setShootDialog(null);
+          setAreaFilter('all');
+          setAreaExpenseSearch('');
+          if (source !== id) navigate('/proyectos/' + source + '?tab=areas');
+          else setReloadAttempt(attempt => attempt + 1);
+        }} />}
       {showMobileProjectDetails && canEditProjectOperations && <ProjectDialog title="Rodaje y locación" onClose={() => setShowMobileProjectDetails(false)}>
         <div className="space-y-4">
           {renderShootingRangeControls(true)}
@@ -6453,6 +6498,8 @@ export default function ProjectDetail() {
           <div className="space-y-2 pb-20 sm:space-y-4">
             <header className="flex items-center justify-between gap-2">
               <h2 className="sr-only">Áreas</h2>
+              {project.shootRevision ? <span className="rounded bg-indigo-50 px-2 py-1 text-xs text-indigo-800">Rodaje compartido</span>
+                : isGlobalAdmin && <button className="rounded border px-2 py-1 text-xs" onClick={() => setShootDialog({ scope: loadScope })}>Compartir rodaje</button>}
             <div className="min-w-0 flex-1 flex items-center gap-2 p-1 rounded-lg overflow-x-auto scrollbar-hide">
               {visibleCategories.length > 1 && (
                 <>
@@ -6570,6 +6617,9 @@ export default function ProjectDetail() {
                 {' · Totales por área sin filtrar'}
               </span>}
             </div>
+            {project.shootRevision && <p className="text-xs text-slate-600">
+              Gastado incluye solo la parte de este video. La factura y el pago completo quedan en el proyecto donde se cargó el gasto.
+            </p>}
             {selectedAreaDashboardRows.length > 0 && (
               <div className="space-y-4">
                 {searchedRows.length > 1 && <AreaBudgetSummary
@@ -6688,6 +6738,7 @@ export default function ProjectDetail() {
                   </Droppable>
                   {(!expenseGroupCollapsed(collapsedCategories[areaRow.area], areaExpenseSearchTerm, areaFilter !== 'all') || structureDragKind === 'area-subcategory') && structureDragKind !== 'area-category' && (
                   <>
+                  {areaFilter === 'all' && <IncomingShares costs={areaRow.incoming} />}
                   {isCompactAreas && (
                   <Droppable
                     droppableId={`area-subcategories|${encodeURIComponent(areaRow.area)}`}
@@ -6833,7 +6884,7 @@ export default function ProjectDetail() {
                                         onDetachProviderInvite={isProjectAdmin ? row => detachProviderInviteForItem(row, 'areaExpenses') : undefined}
                                         creatingProviderInvite={!!generatingProviderInviteLinks[`areaExpenses-${item.id}`]}
                                         disabled={!canEditAreaExpense(item)}
-                                        readOnlyReason={isProjectAdmin ? undefined : areaExpenseDetailsBlock(item)}
+                                        readOnlyReason={isProjectAdmin ? undefined : areaExpenseDetailsBlock(item, false, true)}
                                       />
                                       <div className="mt-0.5">
                                         <BudgetRowCell
@@ -6867,7 +6918,9 @@ export default function ProjectDetail() {
                                       </button>
                                     )}
                                   </div>
-                                  {renderInvoiceMove(item)}
+                                  {item.shootShare ? <LocalShare item={item} correct={canEditAreaExpense(item) ? () => setShootDialog({
+                                scope: loadScope, area: item.area, subcategory: item.subcategory, correction: item,
+                              }) : undefined} /> : renderInvoiceMove(item)}
                                 </div>
                               ))}
                               {canEditThisSubcategory && (
@@ -7069,7 +7122,7 @@ export default function ProjectDetail() {
                       {subcategoryGroup.expenses.map((item, itemIndex) => {
                           const DraggableComponent = Draggable as any;
                           return (
-                          <DraggableComponent key={item.id} draggableId={item.id} index={itemIndex} isDragDisabled={areaFiltering || !canEditAreaExpense(item) || isSavingAreaStructure}>
+                          <DraggableComponent key={item.id} draggableId={item.id} index={itemIndex} isDragDisabled={areaFiltering || !!item.shootShare || !canEditAreaExpense(item) || isSavingAreaStructure}>
                             {(rowProvided: any, rowSnapshot: any) => (
                           <div
                             ref={rowProvided.innerRef}
@@ -7105,7 +7158,7 @@ export default function ProjectDetail() {
                               <div className="flex items-start gap-2">
                                 <ExpenseDragHandle
                                   dragHandleProps={rowProvided.dragHandleProps}
-                                  disabled={areaFiltering || !canEditAreaExpense(item) || isSavingAreaStructure}
+                                  disabled={areaFiltering || !!item.shootShare || !canEditAreaExpense(item) || isSavingAreaStructure}
                                   className="pt-1"
                                 />
                                 <BudgetRowCell
@@ -7120,10 +7173,12 @@ export default function ProjectDetail() {
                                   onDetachProviderInvite={isProjectAdmin ? row => detachProviderInviteForItem(row, 'areaExpenses') : undefined}
                                   creatingProviderInvite={!!generatingProviderInviteLinks[`areaExpenses-${item.id}`]}
                                   disabled={!canEditAreaExpense(item)}
-                                  readOnlyReason={isProjectAdmin ? undefined : areaExpenseDetailsBlock(item)}
+                                  readOnlyReason={isProjectAdmin ? undefined : areaExpenseDetailsBlock(item, false, true)}
                                 />
                               </div>
-                              {renderInvoiceMove(item)}
+                              {item.shootShare ? <LocalShare item={item} correct={canEditAreaExpense(item) ? () => setShootDialog({
+                                scope: loadScope, area: item.area, subcategory: item.subcategory, correction: item,
+                              }) : undefined} /> : renderInvoiceMove(item)}
                             </div>
                             <div>
                               <BudgetRowCell 
@@ -7209,7 +7264,7 @@ export default function ProjectDetail() {
                         );
                       })}
                       {subcategoryListProvided.placeholder}
-                      {areaRow.expenses.length === 0 && (
+                      {areaRow.expenses.length === 0 && !areaRow.incoming.length && (
                         <div className="p-12 text-center text-slate-300 font-bold uppercase tracking-widest text-[10px] italic">
                           Sin gastos registrados en esta área
                         </div>

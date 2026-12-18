@@ -10,7 +10,7 @@ const { deny, projectTabs, canReadTab, fullArea, canReadArea, canReadExpenseArea
   assignedAreaNames, hasAreaEditGrant } = require('./projectReadScope');
 
 const fields = (row, keys) => Object.fromEntries(keys.filter(key => row?.[key] !== undefined).map(key => [key, row[key]]));
-const header = row => fields(row, ['name', 'projectCode', 'status', 'location', 'shootingDate', 'shootingStartDate', 'shootingEndDate', 'createdAt', 'updatedAt', 'archived', 'archivedAt', 'budgetRevision']);
+const header = row => fields(row, ['name', 'projectCode', 'status', 'location', 'shootingDate', 'shootingStartDate', 'shootingEndDate', 'createdAt', 'updatedAt', 'archived', 'archivedAt', 'budgetRevision', 'shootRevision']);
 const wire = value => value?.toDate ? { seconds: value.seconds, nanoseconds: value.nanoseconds } : value instanceof Date ? value.toISOString()
   : Array.isArray(value) ? value.map(wire) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, wire(v)])) : value;
 const providerFields = ['id', 'type', 'name', 'lastName', 'businessName', 'alias', 'fullName', 'email', 'phone', 'dni', 'cuit', 'cuitNormalized',
@@ -92,7 +92,7 @@ function scopedCashMovement(access, actor, movement, item) {
 
 const token = args => 'goat-file:' + encodeURIComponent(JSON.stringify(args));
 const attachmentFields = ['id', 'contentType'];
-const expenseFields = ['id', 'projectId', 'area', 'subcategory', 'order', 'areaStructureRevision', 'unit', 'quantity', 'unitPrice', 'total',
+const expenseFields = ['shootShare', 'id', 'projectId', 'area', 'subcategory', 'order', 'areaStructureRevision', 'unit', 'quantity', 'unitPrice', 'total',
   'paid', 'paymentDate', 'paymentLocked', 'paymentAuthorIds', 'createdBy', 'createdByEmail', 'createdAt', 'updatedAt', 'providerId',
   'providerName', 'providerInviteLink', 'description', 'operationalNote', 'invoiceStatus', 'sourceBudgetItemId',
   'sharedPaymentIds', 'economicNature', 'thirdPartyPayoutRequired', 'invoiceIntakeSource'];
@@ -301,7 +301,9 @@ function createProjectScopedReads({ db, readFile, bucketName, readMetadata, time
         ...(row.data().registration?.status === 'complete' ? { registration: { status: 'complete' } } : {}), id: row.id }));
     const projectedRows = (items, name) => access.admin ? items : items.map(row => scopedFiles(projectId, name, row));
     return {
-      project: { ...projectProjection(access), id: projectId }, admin: access.admin,
+      project: { ...projectProjection(access), id: projectId,
+        ...(access.project.shootRevision && purpose !== 'proveedores'
+          ? { shootCosts: await require('./sharedShoot').peerCosts(db, projectId, access) } : {}) }, admin: access.admin,
       permissions: access.collaborator ? { ...access.collaborator, allowedTabs: projectTabs(access),
         canEditBudgetAreas: hasAreaEditGrant(access) } : null,
       budgetItems: projectedRows(budgetItems, 'budgetItems'), areaExpenses: projectedRows(areaExpenses, 'areaExpenses'), providers,
@@ -403,7 +405,7 @@ function createProjectScopedReads({ db, readFile, bucketName, readMetadata, time
     }
     if (input.action === 'projectScopedSnapshot') {
       const purpose = ['resumen', 'proveedores'].includes(input.purpose) ? input.purpose : undefined;
-      return wire(await snapshot(access, projectId, purpose, input.includeDocuments !== false));
+      return wire(await snapshot({ ...access, actor }, projectId, purpose, input.includeDocuments !== false));
     }
     if (input.action === 'projectAdminAttachment') {
       if (!access.admin || !readFile) deny();

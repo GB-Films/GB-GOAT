@@ -14,6 +14,7 @@ import { formatIdentifier, inferLegacyIdentifiers, normalizeProviderText, provid
 import { normalizeSearchText } from '../lib/identity';
 import { PaymentModal } from './project-detail/PaymentModal';
 import type { Payment, PaymentCollection } from './project-detail/types';
+import { withShootCosts } from '../lib/projectScopedData';
 import { calculateProjectFinance, calculateProjectResult, getItemDebt, getPaymentTotal, getProjectExpenseEntries } from '../lib/projectFinance';
 import { getCompanyPaid } from '../lib/reimbursements';
 import { expensePayableEntries } from '../lib/expensePayees';
@@ -223,7 +224,7 @@ export default function Reports() {
 
             const budgetItems = budgetSnap.docs.map((itemDoc) => ({ id: itemDoc.id, ...itemDoc.data() }));
             const areaExpenses = expensesSnap.docs.map((itemDoc) => ({ id: itemDoc.id, ...itemDoc.data() }));
-            return buildProjectReport(project, budgetItems, areaExpenses, providerById, providers);
+            return buildProjectReport(await withShootCosts(project), budgetItems, areaExpenses, providerById, providers);
           })
         );
 

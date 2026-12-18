@@ -18,10 +18,10 @@ function summarize(project, budget, expenses) {
     if (area && Number.isFinite(n) && n >= 0 && Number.isSafeInteger(cents(n))) totals.set(area, n);
   }
   const committedBudget = [...totals.values()].reduce((a, b) => a + b, 0);
-  let spent = 0, debt = 0;
+  let spent = list(project.shootCosts).reduce((sum, cost) => sum + cost.cents / 100, 0), debt = 0;
   for (const row of [...expenses, ...budget.filter(row => !list(project.activeAreas).includes(row.area))]) {
     if (isInternalBudgetEstimate(row)) continue;
-    spent += amount(row.total);
+    spent += row.shootShare ? row.shootShare.cents / 100 : amount(row.total);
     let paid = 0, advances = 0;
     for (const p of list(row.paymentHistory)) {
       paid += amount(p?.amount);
@@ -45,13 +45,14 @@ function createDashboardTotals(db, now = Date.now) {
     if (!globalAdmin) throw new HttpsError('permission-denied', 'Acceso restringido.');
     const signal = await db.doc('projectViewSignals/' + projectId).get();
     const key = JSON.stringify([signal.updateTime?.seconds, signal.updateTime?.nanoseconds,
-      project.activeAreas, project.categoryBudgets]);
+      project.shootRevision, project.activeAreas, project.categoryBudgets]);
     const previous = cache.get(projectId);
     if (!force && previous?.key === key && now() < previous.expires) return previous.totals;
     const expires = now() + 60_000;
     const lines = async collection => (await db.collection('projects/' + projectId + '/' + collection)
-      .select('area', 'providerId', 'economicNature', 'total', 'paymentHistory').get()).docs.map(row => row.data());
-    const totals = summarize(project, ...await Promise.all([lines('budgetItems'), lines('areaExpenses')]));
+      .select('shootShare', 'area', 'providerId', 'economicNature', 'total', 'paymentHistory').get()).docs.map(row => row.data());
+    const shootCosts = project.shootRevision ? (await db.collection('projects/' + projectId + '/shootCosts').select('cents').get()).docs.map(doc => doc.data()) : [];
+    const totals = summarize({ ...project, shootCosts }, ...await Promise.all([lines('budgetItems'), lines('areaExpenses')]));
     if (cache.size >= 256) cache.delete(cache.keys().next().value);
     cache.set(projectId, { key, totals, expires });
     return totals;
