@@ -31,7 +31,7 @@ function parsePage(page) {
   const text = normalize(page);
   const otherDocument = page.split(/\r?\n/).map(normalize).some(line =>
     /^(?:NOTA DE (?:CREDITO|DEBITO)|PRESUPUESTO|(?:FACTURA )?PROFORMA)(?:\s+[ABCM])?(?:\s*(?:(?:N[°º]|NRO\.?|NUMERO)\s*:?\s*)?\d+(?:\s*-\s*\d+)?|\s+(?:COD|NRO)\b.*)?$/.test(line)
-    || /^FACTURA\s+PROFORMA\b/.test(line));
+    || /^(?:[ABCM]\s+COD(?:IGO)?\.?\s*:?\s*\d+\s+)?FACTURA\s+PROFORMA\b/.test(line));
   if (!/\bFACTURA\b/.test(text) || otherDocument) return null;
   const code = text.match(/\bCOD(?:IGO)?\.?\s*:?\s*0*(1|6|11|51|201|206|211)\b/)?.[1];
   const types = { 1: 'A', 6: 'B', 11: 'C', 51: 'M', 201: 'FCE-A', 206: 'FCE-B', 211: 'FCE-C' };
@@ -97,7 +97,7 @@ function readInvoicePages(pages) {
   return { issuerCuit, recipientCuit, number, netCents: first.netCents, vatCents: first.vatCents, totalCents: first.totalCents };
 }
 
-function visualText(items) {
+function visualText(items, joinGlyphs = false) {
   const rows = [];
   for (const item of items.filter(item => typeof item.str === 'string' && item.str.trim())
     .sort((a, b) => b.transform[5] - a.transform[5])) {
@@ -105,7 +105,26 @@ function visualText(items) {
     if (!rows.length || Math.abs(rows.at(-1).y - y) > 3) rows.push({ y, items: [] });
     rows.at(-1).items.push(item);
   }
-  return rows.map(row => row.items.sort((a, b) => a.transform[4] - b.transform[4]).map(item => item.str).join(' ')).join('\n');
+  return rows.map(row => {
+    const ordered = row.items.sort((a, b) => a.transform[4] - b.transform[4]);
+    if (!joinGlyphs) return ordered.map(item => item.str).join(' ');
+    let previous, text = '';
+    for (const item of ordered) {
+      if (previous) {
+        const gap = item.transform[4] - previous.transform[4] - previous.width;
+        const narrow = previous.str.length === 1 || item.str.length === 1;
+        const sameBaseline = Math.abs(previous.transform[5] - item.transform[5]) < 0.4;
+        const sameHeight = item.height > 0 && Math.abs(previous.height - item.height) < 0.4;
+        const tolerance = Math.min(0.8, item.height * 0.08);
+        // Join adjacent glyphs only. Keep the spaces between words and columns
+        // and leave out overlapping glyphs from this recovery rule.
+        if (!narrow || !sameBaseline || !sameHeight || gap < -0.25 || gap > tolerance) text += ' ';
+      }
+      text += item.str;
+      previous = item;
+    }
+    return text;
+  }).join('\n');
 }
 
 async function readExpenseInvoicePdf(bytes) {
@@ -117,14 +136,23 @@ async function readExpenseInvoicePdf(bytes) {
   try {
     const document = await loading.promise;
     if (document.numPages > MAX_PDF_PAGES) return { issue: 'too_many_pages' };
-    const pages = [];
+    const pages = [], glyphPages = [];
     for (let index = 1; index <= document.numPages; index++) {
       const page = await document.getPage(index);
       const { items } = await page.getTextContent();
       if (items.length > 12000) return { issue: 'unrecognized' };
       pages.push(visualText(items));
+      glyphPages.push(visualText(items, true));
     }
-    return readInvoicePages(pages);
+    const standard = readInvoicePages(pages);
+    if (!['unrecognized', 'issuer_unreadable', 'recipient_unreadable'].includes(standard.issue)) return standard;
+    if (glyphPages.every((page, index) => pages[index] === page)) return standard;
+    const restored = readInvoicePages(glyphPages);
+    if (restored.issue) return standard;
+    for (const field of ['issuerCuit', 'recipientCuit', 'number']) {
+      if (standard[field] && standard[field] !== restored[field]) return standard;
+    }
+    return restored;
   } catch {
     return { issue: 'invalid_pdf' };
   } finally {

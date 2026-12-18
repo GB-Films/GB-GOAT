@@ -63,6 +63,42 @@ test('extrae el texto de un PDF real con coordenadas, aunque su orden interno se
   assert.equal((await readExpenseInvoicePdf(Buffer.from(await empty.save()))).issue, 'no_text');
 });
 
+test('recompone un PDF con glifos sueltos y conserva separaciones entre columnas', async () => {
+  async function fragmented(copies) {
+    const document = await PDFDocument.create();
+    const font = await document.embedFont(StandardFonts.Helvetica);
+    for (const lines of copies) {
+      const page = document.addPage([650, 800]);
+      lines.forEach((line, index) => {
+        let x = 35;
+        const glyphs = [];
+        for (const glyph of line) {
+          if (glyph === '|') { x += 45; continue; }
+          if (glyph !== ' ') glyphs.push({ glyph, x });
+          x += font.widthOfTextAtSize(glyph, 11) + 0.35;
+        }
+        for (const { glyph, x } of glyphs.reverse()) {
+          page.drawText(glyph, { x, y: 760 - 22 * index, font, size: 11 });
+        }
+      });
+    }
+    return Buffer.from(await document.save());
+  }
+
+  const withColumns = invoiceA.map(line => line.replace(' Comp.', '|Comp.'));
+  assert.deepEqual(await readExpenseInvoicePdf(await fragmented([withColumns, withColumns, withColumns])), expected);
+  const incorrect = withColumns.map(line => line.replace('20-12345678-6', '20-12345678-7'));
+  assert((await readExpenseInvoicePdf(await fragmented([incorrect]))).issue);
+  const splitRecipient = withColumns.map(line => line.replace(GRAN_BERTA_CUIT, GRAN_BERTA_CUIT.slice(0, 5) + '|' + GRAN_BERTA_CUIT.slice(5)));
+  assert((await readExpenseInvoicePdf(await fragmented([splitRecipient]))).issue);
+  const otherFolio = withColumns.map(line => line.replace('00000192', '00000193'));
+  assert((await readExpenseInvoicePdf(await fragmented([withColumns, otherFolio]))).issue);
+  const inconsistent = withColumns.map(line => line.replace('242.000,00', '249.000,00'));
+  assert((await readExpenseInvoicePdf(await fragmented([inconsistent]))).issue);
+  const proforma = withColumns.map(line => line.replace('FACTURA', 'FACTURA PROFORMA'));
+  assert((await readExpenseInvoicePdf(await fragmented([proforma]))).issue);
+});
+
 test('lee una factura con referencia a presupuesto, importes en ARS y neto con descuento', () => {
   const text = invoiceA.map(line => line.replace('Importe Neto Gravado: $', 'Importe Neto Gravado c/ Dto: ARS')
     .replace('IVA 21%: $', 'IVA 21%: ARS').replace('Importe Total: $', 'Importe Total: ARS')).join('\n')
