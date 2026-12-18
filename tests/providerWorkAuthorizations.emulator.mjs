@@ -100,6 +100,16 @@ try {
     assert.deepEqual(result.authorizations.filter(row => row.valid).map(row => row.id), [expected]);
   }
   assert.equal((await db.collection('providerPortalAudit').where('providerId', '==', 'race-provider').get()).size, 2);
+  const beforePaymentDraft = await prepareRace('pending-before-payment', [firstWork, secondWork], '2026-11-04T12:00:00Z');
+  const paidWork = db.doc(`projects/${firstWork}`);
+  await paidWork.update({ paymentHistory: [{ id: 'partial-payment', amount: 5, thirdPartyAuthorizationId: newer.id }] });
+  await assert.rejects(signer.apply(beforePaymentDraft), /ya tiene un pago registrado/);
+  assert.equal((await beforePaymentDraft.get()).data().status, 'pending_signature');
+  assert.deepEqual((await call(request('producer', { providerId: 'race-provider', itemId: 'race-first' })))
+    .authorizations.filter(row => row.valid).map(row => row.id), [newer.id]);
+  const unpaidOnly = await prepareRace('unpaid-only', [secondWork], '2026-11-04T12:00:00Z');
+  assert.equal((await signer.apply(unpaidOnly)).status, 'active');
+
   await db.doc('teamAccessEmails/pending@example.test').set({ status: 'pending' });
   await assert.rejects(call(request('pending')), /alta de equipo/);
   await db.doc('projects/p').update({ teamOnboardingBlockedEmails: ['producer@example.test'] });

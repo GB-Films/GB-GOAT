@@ -618,6 +618,8 @@ try {
     date: '2026-10-26', issuerName: 'Familiar', issuerCuit: '20333333334', recipientCuit: '30000000002', number: 'C 00001-00000001', net: 100, total: 100,
     thirdPartyAuthorizationId: third.id, file: { path: 'test-original', fileName: 'original.pdf' }, allocations: [{ projectId: 'project', collectionName: 'areaExpenses', itemId: 'third-party-work', amount: 100 }] }));
   await assert.rejects(own({ ...upload, workKey: 'project/areaExpenses/third-party-work', attemptId: 'existing-third-invoice' }), e => e.code === 'already-exists');
+  await testSignedThirdParty({ db, deps, own, adminCall, signActual, third, admin });
+  await db.doc('providerPortalDeclarations/legacy-third-party-test').delete();
   const replacementInput = { ...thirdRequest, attemptId: 'replace-one-work', workKeys: ['project/areaExpenses/third-party-work'] };
   const challenge = await own(replacementInput);
   assert.equal(challenge.replacement.workCount, 1);
@@ -643,6 +645,9 @@ try {
     latest,
   );
   assert.equal((await db.doc('providerFinancialRecords/authorised-invoice').get()).data().thirdPartyAuthorizationId, third.id);
+  await assert.rejects(own({ ...replacementInput, attemptId: 'after-partial-payment' }), /ya tiene un pago registrado/);
+  const afterPayment = await own({ action: 'overview', providerId: 'supplier' });
+  assert.equal(afterPayment.works.find(w => w.key === replacementInput.workKeys[0]).thirdPartyAuthorizationLocked, true);
   await own({
     action: "revokeThirdParty",
     providerId: "supplier",
@@ -668,7 +673,6 @@ try {
   })), /ya no está vigente para todos/);
   assert.deepEqual((await adminCall({ action: 'authorizations', providerId: 'supplier' })).authorizations.find(d => d.id === third.id).effectiveWorkKeys,
     ['project/areaExpenses/third-party-other']);
-  await testSignedThirdParty({ db, deps, own, adminCall, signActual, third, admin });
   const tamper = await own({
     action: "prepareProfile",
     providerId: "supplier",

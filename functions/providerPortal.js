@@ -23,7 +23,7 @@ const { companyRepresentation, assertCompanyAccount, DECLARED_COMPANY_VERSION } 
 const { applySignedCompanyRepresentation } = require('./signedCompanyRepresentation');
 const { thirdPartyDeclaration, thirdPartyDetails, thirdPartyIsCurrent, signedThirdParties, thirdPartyChoices } = require('./providerThirdPartyDeclaration');
 const { applySignedProviderProfile } = require('./signedProviderProfile');
-const { createSignedThirdPartyService, needsThirdPartyApplication } = require('./signedThirdPartyDeclaration');
+const { createSignedThirdPartyService, needsThirdPartyApplication, assertUnpaidThirdPartyWorks } = require('./signedThirdPartyDeclaration');
 const { providerDeclarations, declarationRows, latestThirdPartyByWork, effectiveThirdParty, thirdPartyWorkStatus } = require('./providerAuthorizationValidity');
 const { createCashReceiptService } = require('./providerCashReceipts');
 const { administrativeRecordRef, isAdministrativeRecord, assertProviderPortalAllowed } = require('./providerAdministrativeRecords');
@@ -181,6 +181,10 @@ function createProviderPortalHandler({
       );
     await member(actor, decl.providerId, false);
     if (decl.status === "preparing") {
+      if (decl.kind === 'third_party') {
+        const rows = await Promise.all(decl.content.workKeys.map(key => db.doc(`projects/${key}`).get()));
+        assertUnpaidThirdPartyWorks(rows, decl.providerId);
+      }
       const signing = await sign.prepare({
         ...decl,
         id: ref.id,
@@ -464,6 +468,7 @@ function createProviderPortalHandler({
         fail("El historial requiere paginación.");
       const recoveredDeclarations = await thirdParties.recover(declarations.docs);
       const latest = latestThirdPartyByWork(recoveredDeclarations), now = clock();
+      const paidWorkKeys = new Set(work.filter(row => row.thirdPartyAuthorizationLocked).map(row => row.key));
       if (provider.registration?.status !== 'complete') await rememberSignedRegistration({db,timestamp,actor,providerId,
         declarations:declarations.docs.map(row=>({id:row.id,...row.data()}))});
       // Only this provider's scoped data leave the boundary, never arbitrary financial fields or file tokens.
@@ -518,7 +523,10 @@ function createProviderPortalHandler({
             commonApplied: r.commonApplied || [],
             owned: r.actor.uid === actor.uid,
             revocation: r.revocation || null,
-            applicationIssue: r.applicationIssue || '',
+            applicationIssue: r.kind === 'third_party' && ['preparing', 'pending_signature', 'pending_review'].includes(r.status)
+              && list(r.content?.workKeys).some(key => paidWorkKeys.has(key))
+              ? 'Esta solicitud incluye un trabajo que ya tiene un pago registrado. Prepará un permiso nuevo sólo para los trabajos sin pagos.'
+              : r.applicationIssue || '',
           };
         }),
       };
@@ -624,7 +632,12 @@ function createProviderPortalHandler({
       };
       if (kind === 'third_party') {
         const replacement = await db.runTransaction(async tx => {
-          if (checkAttempt(await tx.get(ref))) return null;
+          const prior = await tx.get(ref);
+          const resumed = checkAttempt(prior);
+          if (resumed && !['preparing', 'pending_signature'].includes(prior.data().status)) return null;
+          const rows = await Promise.all(content.workKeys.map(key => tx.get(db.doc(`projects/${key}`))));
+          assertUnpaidThirdPartyWorks(rows, providerId);
+          if (resumed) return null;
           const latest = latestThirdPartyByWork(declarationRows(await providerDeclarations(db, providerId, tx)));
           const now = clock();
           const overlaps = content.workKeys.flatMap(key => {

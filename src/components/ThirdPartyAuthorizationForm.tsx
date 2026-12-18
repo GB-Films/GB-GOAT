@@ -30,7 +30,7 @@ export function ThirdPartyAuthorizationForm({ works, party, onChange, onPrepare,
   const [saveError, setSaveError] = useState('');
   const [cbuError, setCbuError] = useState('');
   const projects = groupPortalWorks(works);
-  const visible = new Set(works.map(work => work.key));
+  const visible = new Set(works.filter(work => !work.thirdPartyAuthorizationLocked).map(work => work.key));
   const selected = new Set(party.workKeys.filter(key => visible.has(key)));
   const selectionChanged = selected.size !== party.workKeys.length;
   const choiceIndex = choices.findIndex(choice => {
@@ -130,16 +130,16 @@ export function ThirdPartyAuthorizationForm({ works, party, onChange, onPrepare,
         <button type="button" className="portal-button" onClick={() => selectWorks([], false)}>Actualizar selección</button>
       </div>}
       {projects.length ? <>
-        <p className="text-xs text-slate-600">Abrí un proyecto y marcá los trabajos. Podés incluir todos los que aparecen en ese proyecto.</p>
+        <p className="text-xs text-slate-600">Abrí un proyecto y marcá los trabajos. Los trabajos que ya tienen un pago conservan su autorización.</p>
         <div className="divide-y divide-slate-200 rounded-lg border border-slate-200">
           {projects.map(project => {
-            const keys = project.works.map(work => work.key);
+            const keys = project.works.filter(work => visible.has(work.key)).map(work => work.key);
             const count = keys.filter(key => selected.has(key)).length;
             return <details key={project.id} open={projects.length === 1 || undefined} className="group/work">
               <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 px-2.5 py-2 text-sm hover:bg-slate-50 [&::-webkit-details-marker]:hidden">
                 <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-slate-500 group-open/work:rotate-90" />
                 <span className="min-w-0 flex-1 break-words font-medium">{project.name}</span>
-                <span className="shrink-0 text-xs tabular-nums text-slate-600">{count} de {keys.length}</span>
+                <span className="shrink-0 text-xs tabular-nums text-slate-600">{keys.length ? `${count} de ${keys.length}` : 'Sin trabajos disponibles'}</span>
               </summary>
               <ul className="divide-y divide-slate-100 border-t border-slate-200 px-2.5">
                 {keys.length > 1 && <li><label className="flex min-h-10 cursor-pointer items-center gap-2 py-2 text-xs font-medium text-slate-700">
@@ -149,9 +149,9 @@ export function ThirdPartyAuthorizationForm({ works, party, onChange, onPrepare,
                   Todos los trabajos de {project.name}
                 </label></li>}
                 {project.works.map(work => <li key={work.key}><label className="flex min-h-10 cursor-pointer items-center gap-2 py-2 text-sm">
-                  <input type="checkbox" className="size-4 shrink-0" checked={selected.has(work.key)}
+                  <input type="checkbox" className="size-4 shrink-0" checked={selected.has(work.key)} disabled={!visible.has(work.key)}
                     onChange={event => selectWorks([work.key], event.target.checked)} />
-                  <span className="min-w-0 break-words">{work.description || 'Trabajo sin descripción'}{work.area && <span className="block text-xs text-slate-600">{work.area}</span>}</span>
+                  <span className="min-w-0 break-words">{work.description || 'Trabajo sin descripción'}{work.area && <span className="block text-xs text-slate-600">{work.area}</span>}{!visible.has(work.key) && <span className="block text-xs text-slate-600">Ya tiene un pago registrado</span>}</span>
                 </label></li>)}
               </ul>
             </details>;
