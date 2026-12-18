@@ -99,6 +99,33 @@ test('recompone un PDF con glifos sueltos y conserva separaciones entre columnas
   assert((await readExpenseInvoicePdf(await fragmented([proforma]))).issue);
 });
 
+test('lee una A electrónica con tabla de totales y exige coincidencia de todas sus copias', async () => {
+  const base = ['A FACTURA ELECTRONI CA', 'Nº : A00003- 00000192', 'Cod. nº 001',
+    'C. U. I . T. : 20- 12345678- 6', 'Señor / es: GRAN BERTA SRL Cuent a nº : 42',
+    'C. U. I . T. : 33- 71573654- 9', 'SUBTOTAL DESC 0. 00 % SUBTOTAL I VA I NSCRI PTO TOTAL',
+    '200, 000. 00 200, 000. 00 42, 000. 00 242, 000. 00', 'C. A. E. : 12345678901234'];
+  async function read(copies) {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    for (const lines of copies) {
+      const page = doc.addPage([600, 800]);
+      lines.forEach((line, i) => page.drawText(line, { x: 24, y: 755 - i * 20, font, size: 11 }));
+    }
+    return readExpenseInvoicePdf(Buffer.from(await doc.save()));
+  }
+  assert.deepEqual(await read([base, base, base]), expected);
+  const changed = (before, after) => base.map(line => line.replace(before, after));
+  const inconsistent = changed('242, 000. 00', '243, 000. 00');
+  for (const invalid of [inconsistent, changed('GRAN BERTA SRL', 'OTRA EMPRESA'),
+    changed('71573654- 9', '71573654- 0'), changed('Cod. nº 001', 'Cod. nº 011'),
+    changed('DESC 0.', 'DESC 3.'), [...base, 'MONEDA USD']]) {
+    assert((await read([invalid])).issue);
+  }
+  assert((await read([base, changed('12345678901234', '12345678901235')])).issue);
+  assert((await read([base, changed('00000192', '00000193')])).issue);
+  assert((await read([base, inconsistent])).issue);
+});
+
 test('lee una factura con referencia a presupuesto, importes en ARS y neto con descuento', () => {
   const text = invoiceA.map(line => line.replace('Importe Neto Gravado: $', 'Importe Neto Gravado c/ Dto: ARS')
     .replace('IVA 21%: $', 'IVA 21%: ARS').replace('Importe Total: $', 'Importe Total: ARS')).join('\n')

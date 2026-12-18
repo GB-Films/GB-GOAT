@@ -97,6 +97,46 @@ function readInvoicePages(pages) {
   return { issuerCuit, recipientCuit, number, netCents: first.netCents, vatCents: first.vatCents, totalCents: first.totalCents };
 }
 
+// Electronic A layout with a header folio and a labelled totals table.
+function parseElectronicA(page) {
+  const lines = page.split('\n').map(normalize);
+  const compact = lines.map(line => line.replace(/\s/g, ''));
+  const single = regex => {
+    const matches = compact.map(line => line.match(regex)).filter(Boolean);
+    return matches.length === 1 ? matches[0] : null;
+  };
+  if (!single(/^AFACTURAELECTRONICA$/) || !single(/^COD\.?N[°º]?:?0*1$/)
+    || compact.some(line => /^(?:NOTADE(?:CREDITO|DEBITO)|PROFORMA|FACTURAPROFORMA|MONEDA:?(?:USD|EUR))/.test(line))) return null;
+  const folio = single(/^N[°º]:?A(\d{5})-(\d{8})$/);
+  const recipient = compact.findIndex(line => /^SENOR\/ES:GRANBERTASRL(?:CUENTA|$)/.test(line));
+  const cuits = compact.flatMap((line, index) => {
+    const match = line.match(/C\.U\.I\.T\.:?(\d{2}-\d{8}-\d)(?!\d)/);
+    return match ? [{ index, value: digits(match[1]) }] : [];
+  });
+  const footerPattern = /^SUBTOTALDESC0[.,]00%SUBTOTALIVAINSCRIPTOTOTAL$/;
+  const footer = single(footerPattern) ? compact.findIndex(line => footerPattern.test(line)) : -1;
+  const cae = single(/^C\.A\.E\.:?(\d{14})$/);
+  if (!folio || !Number(folio[1]) || !Number(folio[2]) || recipient < 0 || !cae || cuits.length !== 2
+    || cuits[0].index >= recipient || cuits[1].index <= recipient || cuits[1].value !== GRAN_BERTA_CUIT
+    || !validCuit(cuits[0].value) || footer <= cuits[1].index || !lines[footer + 1]) return null;
+  // The zero-discount table prints the base twice, followed by IVA and total.
+  const money = /(\d{1,3}(?:\s*,\s*\d{3})+|\d+)\s*\.\s*(\d{2})/.source;
+  const match = lines[footer + 1].match(new RegExp('^' + Array(4).fill(money).join('\\s+') + '$'));
+  if (!match) return null;
+  const values = [1, 3, 5, 7].map(i => Number(match[i].replace(/[\s,]/g, '') + match[i + 1]));
+  const [beforeDiscount, netCents, vatCents, totalCents] = values;
+  if (!values.every(Number.isSafeInteger) || netCents <= 0 || beforeDiscount !== netCents
+    || vatCents <= 0 || totalCents !== netCents + vatCents) return null;
+  return { authorization: cae[1], invoice: { number: 'A ' + folio[1] + '-' + folio[2], issuerCuit: cuits[0].value,
+    recipientCuit: cuits[1].value, netCents, vatCents, totalCents } };
+}
+
+function readElectronicACopies(pages) {
+  const copies = pages.map(parseElectronicA);
+  const first = copies[0];
+  return first && copies.every(copy => copy && JSON.stringify(copy) === JSON.stringify(first)) ? first.invoice : null;
+}
+
 function visualText(items, joinGlyphs = false) {
   const rows = [];
   for (const item of items.filter(item => typeof item.str === 'string' && item.str.trim())
@@ -146,13 +186,13 @@ async function readExpenseInvoicePdf(bytes) {
     }
     const standard = readInvoicePages(pages);
     if (!['unrecognized', 'issuer_unreadable', 'recipient_unreadable'].includes(standard.issue)) return standard;
-    if (glyphPages.every((page, index) => pages[index] === page)) return standard;
     const restored = readInvoicePages(glyphPages);
-    if (restored.issue) return standard;
+    const recovered = !restored.issue ? restored : readElectronicACopies(glyphPages);
+    if (!recovered) return standard;
     for (const field of ['issuerCuit', 'recipientCuit', 'number']) {
-      if (standard[field] && standard[field] !== restored[field]) return standard;
+      if (standard[field] && standard[field] !== recovered[field]) return standard;
     }
-    return restored;
+    return recovered;
   } catch {
     return { issue: 'invalid_pdf' };
   } finally {
