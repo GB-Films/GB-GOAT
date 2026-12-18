@@ -245,6 +245,8 @@ export function PaymentModal({
   const totalPaid = totalPaidCents / 100;
   const balance = (toMoneyCents(item.total) - totalPaidCents) / 100;
   const collectionName: PaymentCollection = item.__paymentCollection || paymentType;
+  const isHuterHistoricalCase = projectId === 'ct-G-RA-0001' && collectionName === 'areaExpenses'
+    && item.id === 'admin-bancor-huter-rendicion-movilidad-20261029';
 
   const cancelOwnPayment = async (payment: Payment, index: number) => {
     if (!projectId || collectionName !== 'areaExpenses' || !payment.correctionVersion || !canCorrectOwnPayments
@@ -695,6 +697,27 @@ export function PaymentModal({
             </div>
           </div>
 
+          {isHuterHistoricalCase && item.thirdPartyPayoutRequired &&
+            uploadAccessScope === 'global_admin' && toMoneyCents(balance) === 20623754 && (
+              <div className="space-y-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">
+                <p>Rendición histórica del 16/11/2026. Conciliá los dos comprobantes ya registrados en Control Total por $206.237,54.</p>
+                {paymentError && <p role="alert" className="text-rose-700">{paymentError}</p>}
+                <button type="button" disabled={isSubmittingPayment} className="rounded-lg bg-blue-700 px-3 py-2 font-semibold text-white disabled:opacity-50"
+                  onClick={async () => {
+                    if (!window.confirm('¿Confirmás aplicar los $206.237,54 ya conciliados en Control Total? Esta acción registra la conciliación histórica sin mover dinero.')) return;
+                    setPaymentError('');
+                    setIsSubmittingPayment(true);
+                    try {
+                      await providerFinanceRequest({ action: 'reconcileHuterHistoricalPayment', projectId, itemId: item.id, confirmed: true });
+                      onClose();
+                    } catch (error) {
+                      setPaymentError(error instanceof Error ? error.message : 'No se pudo registrar la conciliación.');
+                    } finally {
+                      setIsSubmittingPayment(false);
+                    }
+                  }}>{isSubmittingPayment ? 'Verificando comprobantes…' : 'Conciliar pago histórico'}</button>
+              </div>
+            )}
           {item.thirdPartyPayoutRequired && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><p className="mb-2">Este trabajo tiene una cuenta de cobro autorizada.</p>{canManagePayments && balance > 0 && uploadAccessScope === 'global_admin' && projectId && item.providerId && <ProviderProfileButton providerId={item.providerId} nested paymentTarget={{ projectId, collectionName, expenseId: item.id }}>Registrar pago</ProviderProfileButton>}</div>}
           {canManagePayments && !item.thirdPartyPayoutRequired && (balance > 0 || isSubmittingPayment || Boolean(paymentError)) && (
             <form onSubmit={async (e) => {

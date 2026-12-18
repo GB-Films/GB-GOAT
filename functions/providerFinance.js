@@ -10,6 +10,7 @@ const { distinctInvoiceExpenseCount } = require('./providerInvoiceMetadata');
 const { createRemoveExpenseInvoiceFile } = require('./removeExpenseInvoiceFile');
 const { parseAiInvoiceIntake, resolveAiInvoiceExpense } = require('./aiInvoiceIntake');
 const { activeRecordAllocations } = require('./providerFinanceAllocations');
+const { reconcileHuterHistoricalPayment } = require('./huterHistoricalPayment');
 const { readDirectPaymentInvoice } = require('./directPaymentInvoice');
 const { createDeleteUnpaidAreaExpense } = require('./deleteUnpaidAreaExpense');
 const { createDetachProviderInvite } = require('./detachProviderInvite');
@@ -136,6 +137,10 @@ function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, buc
       return editAreaExpense(actor, input);
     }
     const admin = actor.email === 'info@granbertafilms.com' || user.data()?.role === 'admin' && require('./teamWorkAccess').hasTeamWorkAccess(user.data());
+    if (input.action === 'reconcileHuterHistoricalPayment') {
+      if (!admin || request.auth.token.email_verified !== true) deny();
+      return reconcileHuterHistoricalPayment({ db, actor, input, timestamp, invoiceStorage });
+    }
     if (input.action === 'dashboardTotals') {
       if (!admin || request.auth.token.email_verified !== true) deny();
       return dashboardTotals(actor, input);
@@ -372,6 +377,7 @@ function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, buc
       const receiptKeyRef = authorizedPayment ? db.doc(`providerPaymentKeys/receipt-${file.sha256}`) : null;
       if (receiptKeyRef) {
         const priorReceipt = (await tx.get(receiptKeyRef)).data();
+        if (priorReceipt?.historicalReconciliationId) fail('Este comprobante ya se usó en una conciliación histórica.');
         if (priorReceipt && (await tx.get(db.doc(`providerFinancialRecords/${priorReceipt.recordId}`))).data()?.status !== 'cancelled')
           fail('Este comprobante de pago ya está registrado.');
       }
