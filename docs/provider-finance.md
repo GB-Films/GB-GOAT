@@ -242,6 +242,12 @@ en el proyecto. El botón **Mover gasto** usa la misma transacción que el arras
 que valida edición en origen y destino y conserva la identidad de la fila.
 La herramienta `adjuntar_factura` del asistente de GOAT usa una fila existente.
 
+## Conciliación histórica con aprobación privada
+
+Administración global puede aplicar una rendición histórica con dos comprobantes originales ya conciliados. El servidor habilita una sola partida por vez mediante el documento privado `historicalPaymentReconciliationConfig/approved`, fuera del repositorio y sin lectura ni escritura desde el SDK cliente. El botón aparece al abrir Gestión de pagos de esa partida. Desde la web se confirma la aplicación sin ingresar montos, cuentas o referencias.
+
+La configuración requiere `enabled`, `operation`, `projectId`, `itemId`, `providerId`, `date`, `beneficiary`, `totalCents`, `source` y dos elementos de `receipts`. Cada comprobante contiene `id`, `reference`, `generation`, `sha256`, `amountCents` y `origin`. La operación exige un usuario global de Administración con correo verificado, historial vacío y los dos originales identificados en Otros Docs de la misma partida. El acto agrega el historial, reserva los comprobantes y deja auditoría. Conserva la exigencia de autorización para pagos nuevos y el saldo de la caja.
+
 Publicar primero `manageProviderFinance` y después la web. El operador de carga
 asistida debe usar `aiIntake` en su llamada al validador vigente para activar el
 flujo. Las cargas manuales conservan su pedido habitual.
