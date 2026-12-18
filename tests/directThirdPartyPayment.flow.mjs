@@ -16,15 +16,26 @@ export async function testDirectThirdPartyPayment({ db, admin, request, createPr
   const original = { providerId, area: 'Post', total: 880000, thirdPartyPayoutRequired: true, paymentHistory: [],
     invoice: attached, invoices: [{ ...attached, id: 'other-reference-same-object' }], sharedReceipts: [{ id: 'original-bank-document' }] };
   const document = await PDFDocument.create();
-  const page = document.addPage([600, 800]);
   const font = await document.embedFont(StandardFonts.Helvetica);
-  ['ORIGINAL', 'C COD. 011 FACTURA', 'Punto de Venta: 00003 Comp. Nro: 00000042', 'CUIT: 20-12345678-6',
+  const lines = ['ORIGINAL', 'C COD. 011 FACTURA', 'Punto de Venta: 00003 Comp. Nro: 00000042', 'CUIT: 20-12345678-6',
     'Periodo Facturado Desde: 01/12/2026', 'CUIT: ' + GRAN_BERTA_CUIT + ' Apellido y Nombre / Razon Social: GRAN BERTA SRL',
-    'Importe Otros Tributos: $ 0,00', 'Importe Total: $ 880.000,00', 'CAE N°: 12345678901234']
-    .forEach((line, index) => page.drawText(line, { x: 35, y: 750 - 20 * index, font, size: 11 }));
+    'Importe Otros Tributos: $ 0,00', 'Importe Total: $ 880.000,00', 'CAE N°: 12345678901234'];
+  for (const copy of ['ORIGINAL', 'DUPLICADO', 'TRIPLICADO']) {
+    const page = document.addPage([600, 800]);
+    [copy, ...lines.slice(1)].forEach((line, index) => {
+      let x = 35;
+      const glyphs = [];
+      for (const glyph of line) {
+        if (glyph !== ' ') glyphs.push({ glyph, x });
+        x += font.widthOfTextAtSize(glyph, 11) + 0.35;
+      }
+      // Separate PDF text objects and reverse their drawing order.
+      for (const { glyph, x } of glyphs.reverse()) page.drawText(glyph, { x, y: 750 - 20 * index, font, size: 11 });
+    });
+  }
   const bytes = Buffer.from(await document.save());
   const declaration = { providerId, contentHash: 'proof-content', kind: 'third_party', status: 'active',
-    proof: { complete: true, signedPdfSha256: 'proof-pdf' }, effectiveRoles: ['invoice', 'payment'],
+    proof: { complete: true, signedPdfSha256: 'proof-pdf', signedAt: '2026-10-26T11:00:00Z' }, effectiveRoles: ['invoice', 'payment'],
     content: { termsVersion: 'third-party-v5', validity: 'until_revoked', party: owner, workKeys: [projectId + '/' + collectionName + '/' + itemId] } };
   await Promise.all([
     db.doc('projects/' + projectId).set({ name: 'Pago a tercero', activeAreas: ['Post'], collaboratorEmails: ['editor@example.test'] }),
