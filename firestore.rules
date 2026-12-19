@@ -1614,10 +1614,14 @@ service cloud.firestore {
       );
       allow get: if isProjectAdmin(projectId);
       allow create: if isAppAdmin() && request.resource.data.createdBy == request.auth.uid
-        && !request.resource.data.keys().hasAny(['generalCashDeliveryBlockedEmails', 'cashSubdeliveryRevision', 'shootRevision', 'shootAreas', 'shootCosts'])
+        && !request.resource.data.keys().hasAny(['generalCashDeliveryBlockedEmails', 'cashSubdeliveryRevision', 'shootRevision', 'shootAreas', 'shootCosts', 'shootBudgetAreas'])
         && !request.resource.data.keys().hasAny(commercialFieldNames().concat(['teamOnboardingBlockedEmails']))
         && validTeamTargets(request.resource.data.get('collaboratorEmails', []));
-      allow update: if !request.resource.data.diff(resource.data).affectedKeys().hasAny(['teamOnboardingBlockedEmails', 'shootRevision', 'shootAreas', 'shootCosts'])
+      allow update: if !request.resource.data.diff(resource.data).affectedKeys().hasAny(['teamOnboardingBlockedEmails', 'shootRevision', 'shootAreas', 'shootCosts', 'shootBudgetAreas'])
+        && (!('shootBudgetAreas' in resource.data) || (
+          !request.resource.data.get('activeAreas', []).hasAny(resource.data.shootBudgetAreas)
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['categories', 'executiveCategoryDefaultApplied'])
+            || request.resource.data.get('categories', []).hasAll(resource.data.shootBudgetAreas))))
         && (!('shootAreas' in resource.data) || request.resource.data.get('activeAreas', []).hasAll(resource.data.shootAreas))
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['createdBy']) || teamOwnerTargetReady(request.resource.data.createdBy))
         && validTeamTargets(request.resource.data.get('collaboratorEmails', []).removeAll(resource.data.get('collaboratorEmails', [])))
@@ -1641,7 +1645,11 @@ service cloud.firestore {
 
       function canUpdateBudgetItem(itemId) {
         let changed = request.resource.data.diff(resource.data).affectedKeys();
-        return !changed.hasAny(['invoicePdfChecks']) && preservesSharedSupplierRecords() && ((isProjectAdmin(projectId)
+        return !changed.hasAny(['invoicePdfChecks', 'shootShare'])
+          && (!('shootShare' in resource.data) || !changed.hasAny([
+            'projectId', 'area', 'subcategory', 'description', 'total', 'unitPrice', 'quantity', 'economicNature'
+          ]))
+          && preservesSharedSupplierRecords() && ((isProjectAdmin(projectId)
           && validProviderBindingOnUpdate(changed)
           && (preservesPaidExpenseIdentity(changed) || validUnpaidAmountCorrection(projectId, 'budgetItems', itemId))
           && (!changed.hasAny(['area'])
@@ -1655,14 +1663,14 @@ service cloud.firestore {
       match /budgetItems/{itemId} {
         allow list: if isProjectAdmin(projectId);
         allow get: if isProjectAdmin(projectId);
-        allow create: if !request.resource.data.keys().hasAny(['sharedInvoices', 'sharedReceipts', 'sharedPaymentIds', 'sharedPaymentRecords', 'thirdPartyPayoutRequired', 'invoicePdfChecks']) && isProjectAdmin(projectId)
+        allow create: if !request.resource.data.keys().hasAny(['sharedInvoices', 'sharedReceipts', 'sharedPaymentIds', 'sharedPaymentRecords', 'thirdPartyPayoutRequired', 'invoicePdfChecks', 'shootShare']) && isProjectAdmin(projectId)
           && validProviderBindingOnCreate()
           && !(request.resource.data.area in getAfter(/databases/$(database)/documents/projects/$(projectId)).data.get('activeAreas', []))
           && budgetMembershipAdvancesRevision(projectId)
           && request.resource.data.get('paymentHistory', []) == []
           && request.resource.data.get('paymentLocked', false) == false
           && request.resource.data.get('paid', false) == false;
-        allow delete: if hasNoSharedSupplierRecords() && (isProjectAdmin(projectId) && (!hasReceivedPayment() || canDeleteClearedExpense(projectId, 'budgetItems', itemId))
+        allow delete: if !('shootShare' in resource.data) && hasNoSharedSupplierRecords() && (isProjectAdmin(projectId) && (!hasReceivedPayment() || canDeleteClearedExpense(projectId, 'budgetItems', itemId))
           && budgetMembershipAdvancesRevision(projectId));
         allow update: if canUpdateBudgetItem(itemId);
       }

@@ -1,3 +1,4 @@
+import { expenseCost, shootCosts } from './shootCosts';
 import { effectiveBudgetEstimates } from './internalBudgetEstimate';
 
 export function categoryBudgetMap(project: any): Record<string, number> {
@@ -21,16 +22,21 @@ export function resolveCategoryBudget(project: any, area: string, detailedTotal:
   return directCategoryBudget(project, area) ?? detailedTotal;
 }
 
+function localBudget(project: any, items: any[]) {
+  return effectiveBudgetEstimates([...items, ...shootCosts(project, 'budgetItems')
+    .map(row => ({ area: row.area, total: row.amount }))]);
+}
+
 export function getCategoryBudget(project: any, items: any[], area: string): number {
-  return resolveCategoryBudget(project, area, effectiveBudgetEstimates(items)
-    .filter(item => item.area === area).reduce((sum, item) => sum + (Number(item.total) || 0), 0));
+  return resolveCategoryBudget(project, area, localBudget(project, items)
+    .filter(item => item.area === area).reduce((sum, item) => sum + expenseCost(item), 0));
 }
 
 export function getAssignedBudgetTotal(project: any, items: any[], areas?: string[]): number {
   const direct = categoryBudgetMap(project);
   const totals = new Map<string, number>();
-  for (const item of effectiveBudgetEstimates(items)) {
-    if (item.area) totals.set(item.area, (totals.get(item.area) || 0) + (Number(item.total) || 0));
+  for (const item of localBudget(project, items)) {
+    if (item.area) totals.set(item.area, (totals.get(item.area) || 0) + expenseCost(item));
   }
   const categories = areas || [...new Set([...totals.keys(), ...Object.keys(direct)])];
   return categories.reduce((sum, area) => sum + (Object.hasOwn(direct, area) ? direct[area] : totals.get(area) || 0), 0);

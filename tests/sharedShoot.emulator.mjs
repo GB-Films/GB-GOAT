@@ -41,7 +41,7 @@ try {
   const budget = [{ area: 'Post Producción', providerId: BANI_PROVIDER_ID, economicNature: 'internal_estimate', total: 3500000 }];
   for (const id of [a,b,'normal']) {
     const parts = splitProjectCommercial({ status: 'Presupuesto', name: id, commercialDataVersion: 1,
-      activeAreas: [area], categories: [area,'Post Producción'], categoryBudgets: { [area]: 6020500 },
+      activeAreas: [area], categories: [area,'Post Producción'], categoryBudgets: { [area]: 6020500, Derechos: 2880000 },
       areaExpenseSubcategories: { [area]: ['Equipo'] }, companyName: 'Prueba', controlTotalOwnerUnit: 'GB',
       collaboratorEmails: [email('editor')], budgetTotal: 18880000 });
     await project(id).set(parts.publicData);
@@ -60,6 +60,62 @@ try {
   await Promise.all([call('admin', configure),call('admin', configure)]);
   await assert.rejects(call('admin', {...configure, projectIds:[a,'normal']}));
   assert.deepEqual([...portions(['a','b','c'],100).values()], [34,33,33]);
+  // Existing budget rows on the second video, before any local area expense.
+  const exec = 'Ejecutiva';
+  const budgetRoot = project(b).collection('budgetItems');
+  const optionsFor = (collectionName, itemId, category = exec) => ({
+    action:'shootOptions', collectionName, area:category, itemId, projectId:b, subcategory:'',
+  });
+  const distribution = async (uid, options, destination = 'all') => {
+    const {version, description, amountCents, all} = await call(uid, options);
+    if (destination === 'all') assert.equal(all,true);
+    return { ...options, action:'distributeShootExpense', version, description, amountCents,
+      destination, operationId:'split-'+options.itemId };
+  };
+  const original = (description,total) => ({ description,total,quantity:1,unitPrice:total,area:exec,providerId:'crew',projectId:b });
+  for (const [key,label,value] of [['production','Produccion Ejecutiva',400000],['direction','Dirección',450000]]) {
+    const item = original(label,value);
+    await budgetRoot.doc(key).set(item);
+    const input = optionsFor('budgetItems',key);
+    await denied(call('editor',input));
+    const request = await distribution('admin',input);
+    await denied(call('editor',request));
+    await denied(call('admin',request,false));
+    await assert.rejects(call('admin',{...request,amountCents:1e7}));
+    const [once,repeat] = await Promise.all([call('admin',request),call('admin',request)]);
+    assert.equal(once.itemId,key);
+    assert.equal(repeat.itemId,key);
+    assert.ok(once.repeated || repeat.repeated);
+    await assert.rejects(call('admin',{...request,operationId:'again-'+key}));
+    const {shootShare,updatedAt,...unchanged}=(await budgetRoot.doc(key).get()).data();
+    assert.deepEqual(unchanged,item);
+    assert.equal(shootShare.cents,value*50);
+  }
+  const adminSides = await Promise.all([snapshot(a,'admin'),snapshot(b,'admin')]);
+  for (const [n,side] of adminSides.entries()) {
+    const financial = calculateProjectFinance(side.project,side.budgetItems,side.areaExpenses);
+    assert.equal(financial.spent,425000);
+    assert.equal(financial.committedBudget,12825500);
+    assert.equal(financial.debt,n ? 850000 : 0);
+    assert.equal(financial.paid,0);
+    assert.equal(side.budgetItems.length,n ? 3 : 1);
+    assert.equal(side.areaExpenses.length,0);
+    assert.equal(calculateProjectResult(side.project,side.budgetItems,[]).directCostTotal,12825500);
+    assert.equal(side.project.categoryBudgets[area],6020500);
+    assert.equal(side.project.categoryBudgets.Derechos,2880000);
+  }
+  assert.deepEqual(adminSides[0].project.shootCosts.map(x=>x.amount).sort(),[200000,225000]);
+  assert.ok(adminSides[0].project.shootCosts.every(x=>x.source.id===b && x.collectionName==='budgetItems' && x.sourceItemId));
+  assert.equal((await snapshot(a)).project.shootCosts.length,0);
+  const executiveDashboard = await createDashboardTotals(db)({uid:'admin',email:email('admin')},{projectIds:[a,b]});
+  assert.deepEqual([a,b].map(id=>{const x=executiveDashboard.results.find(r=>r.projectId===id);return [x.committedBudget,x.spent,x.debt]}),[[12825500,425000,0],[12825500,425000,850000]]);
+  await assert.rejects(call('admin',optionsFor('budgetItems','post','Post Producción')),/gastos reales/);
+  await assertFails(updateDoc(doc(admin,'projects/'+b+'/budgetItems/direction'),{total:1}));
+  await assertFails(updateDoc(doc(admin,'projects/'+b+'/budgetItems/direction'),{shootShare:null}));
+  await assertFails(deleteDoc(doc(admin,'projects/'+b+'/budgetItems/direction')));
+  await assertFails(updateDoc(doc(admin,'projects/'+a),{activeAreas:[area,exec]}));
+  await assertFails(updateDoc(doc(admin,'projects/'+b),{categories:[area]}));
+  await assertSucceeds(updateDoc(doc(admin,'projects/'+b+'/budgetItems/direction'),{paymentDate:'2026-12-28'}));
   const options = { action: 'shootOptions', projectId: a, area };
   assert.equal((await call('one', options)).all,false);
   assert.equal((await call('one', options)).projects.length,1);
@@ -130,7 +186,7 @@ try {
   assert.deepEqual(totals.map(f=>[f.spent,f.paid,f.debt]),[[300000,600000,0],[300000,0,0]]);
   for (const side of sides) assert.equal(calculateProjectResult(side.project,budget,side.areaExpenses).directCostTotal,3800000);
   const dashboard = await createDashboardTotals(db)({uid:'admin',email:email('admin')},{projectIds:[a,b]});
-  assert.deepEqual(dashboard.results.map(r=>r.spent),[300000,300000]);
+  assert.deepEqual(dashboard.results.map(r=>r.spent),[725000,725000]);
   await member(b,'one').set(access);
   await member(a,'one').update({allowedTabs:['resumen']});
   assert.equal((await snapshot(b,'one')).project.shootCosts[0].description,undefined);
@@ -146,6 +202,41 @@ try {
   assert.equal((await snapshot(b)).areaExpenses.length,1);
   assert.equal((await snapshot(a)).areaExpenses.length,1);
   assert.equal((await snapshot('normal')).project.shootRevision,undefined);
+  const addBudget = { ...add, collectionName:'budgetItems',operationId:'new-budget',description:'Coordinación', area:exec,amountCents:10001 };
+  await denied(call('editor',addBudget));
+  await denied(call('admin',{...addBudget,area}));
+  await denied(call('admin',{...addBudget,area:'No existe'}));
+  const created = await call('admin',addBudget);
+  assert.ok((await call('admin',addBudget)).repeated);
+  await assert.rejects(call('admin',{...addBudget,projectId:b,operationId:'concurrent-budget'}));
+  const sourceBudget = project(a).collection('budgetItems').doc(created.itemId);
+  assert.equal((await sourceBudget.get()).data().shootShare.cents,5001);
+  await call('admin',{...addBudget,action:'correctShootExpense',itemId:created.itemId,previousCents:10001,amountCents:20001,operationId:'corr-budget'});
+  assert.equal((await sourceBudget.get()).data().shootShare.cents,10001);
+  const single = await call('admin',{...addBudget,destination:b,operationId:'only-budget',description:'Individual'});
+  assert.equal((await budgetRoot.doc(single.itemId).get()).data().shootShare,undefined);
+  const paidRow = {...original('Equipo propio',700),area,invoice:{path:'mock'},paymentHistory:[{id:'first',amount:300,createdBy:'admin'}]};
+  const paidRef=project(b).collection('areaExpenses').doc('paid');
+  await paidRef.set(paidRow);
+  const priorOptions = optionsFor('areaExpenses','paid',area);
+  await denied(call('editor',priorOptions));
+  const stale = await distribution('admin',priorOptions);
+  await paidRef.update({providerName:'Proveedor'});
+  await assert.rejects(call('admin',stale),/cambió/);
+  const splitPaid = await distribution('admin',priorOptions);
+  await call('admin',splitPaid);
+  const after = (await paidRef.get()).data();
+  assert.equal(after.shootShare.cents,35000);
+  assert.deepEqual(after.paymentHistory,paidRow.paymentHistory);
+  assert.deepEqual(after.invoice,paidRow.invoice);
+  assert.equal(after.providerId,paidRow.providerId);
+  const soloRef = (await project(b).collection('areaExpenses').where('description','==','Solo B').get()).docs[0];
+  const fromSolo = await distribution('editor',optionsFor('areaExpenses',soloRef.id,area),a);
+  await call('editor',fromSolo);
+  assert.equal((await soloRef.ref.get()).data().shootShare.cents,0);
+  assert.equal((await project(a).collection('cashMovements').where('type','==','pago').get()).size,1);
+  assert.equal((await project(b).collection('cashMovements').get()).size,0);
+  console.log('OK: V2 executive costs, summary, permissions, existing budget and paid area, stale preview, new budget and correction');
   console.log('OK: pilot', a, b, 'permissions, split, retry, correction, rules, invoice, payment, cash, portal, dashboard, result, solo');
 } finally {
   await env.cleanup();

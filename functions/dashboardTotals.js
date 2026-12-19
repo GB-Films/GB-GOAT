@@ -8,10 +8,12 @@ const list = value => Array.isArray(value) ? value : [];
 // Administrative indicators only. Do not persist or return any expense, provider or file.
 function summarize(project, budget, expenses) {
   const totals = new Map(), estimates = new Map();
-  for (const row of budget) {
+  const projectedBudget = list(project.shootCosts).filter(cost => cost.collectionName === 'budgetItems')
+    .map(cost => ({ area: cost.area, total: cost.cents / 100 }));
+  for (const row of [...budget, ...projectedBudget]) {
     if (!row.area) continue;
     const target = isInternalBudgetEstimate(row) ? estimates : totals;
-    target.set(row.area, (target.get(row.area) || 0) + amount(row.total));
+    target.set(row.area, (target.get(row.area) || 0) + (row.shootShare ? row.shootShare.cents / 100 : amount(row.total)));
   }
   for (const [area, estimate] of estimates) totals.set(area, estimate);
   for (const [area, n] of Object.entries(Array.isArray(project.categoryBudgets) ? {} : project.categoryBudgets || {})) {
@@ -51,7 +53,7 @@ function createDashboardTotals(db, now = Date.now) {
     const expires = now() + 60_000;
     const lines = async collection => (await db.collection('projects/' + projectId + '/' + collection)
       .select('shootShare', 'area', 'providerId', 'economicNature', 'total', 'paymentHistory').get()).docs.map(row => row.data());
-    const shootCosts = project.shootRevision ? (await db.collection('projects/' + projectId + '/shootCosts').select('cents').get()).docs.map(doc => doc.data()) : [];
+    const shootCosts = project.shootRevision ? (await db.collection('projects/' + projectId + '/shootCosts').select('cents', 'collectionName', 'area').get()).docs.map(doc => doc.data()) : [];
     const totals = summarize({ ...project, shootCosts }, ...await Promise.all([lines('budgetItems'), lines('areaExpenses')]));
     if (cache.size >= 256) cache.delete(cache.keys().next().value);
     cache.set(projectId, { key, totals, expires });

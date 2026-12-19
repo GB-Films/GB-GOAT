@@ -5,6 +5,9 @@ const { createHash } = require('node:crypto');
 const { projectFinanceAccess } = require('./projectFinanceAccess');
 const { canReadTab, canReadExpense, canEditAreaExpense, deny } = require('./projectReadScope');
 
+const { canEditScopedExpensePayments } = require('./scopedExpensePayments');
+const { isInternalBudgetEstimate } = require('./internalBudgetEstimate');
+
 const fail = message => { throw new HttpsError('failed-precondition', message); };
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const validId = id => typeof id === 'string' && /^[\w-]{1,160}$/.test(id);
@@ -16,6 +19,16 @@ const compatible = (one, other) => active(one) && active(other) && !!normalize(o
   && !!one.controlTotalOwnerUnit && one.controlTotalOwnerUnit === other.controlTotalOwnerUnit;
 const editable = (access, row) => access && access.project.activeAreas?.includes(row.area)
   && canEditAreaExpense(access, row);
+// Match the legacy categories shown by resolveBudgetCategories, including implicit Ejecutiva.
+function budgetCategories(project) {
+  const saved = Array.isArray(project.categories) ? project.categories.filter(Boolean) : [];
+  if (project.executiveCategoryDefaultApplied === true) return saved;
+  if (!saved.length) return ['Ejecutiva', 'Producción', 'Dirección', 'Guion', 'Arte', 'Vestuario',
+    'Maquillaje', 'Fotografía', 'Sonido', 'Logística', 'Post-producción', 'Varios'];
+  return saved.some(value => normalize(value).includes('ejecutiv')) ? saved : ['Ejecutiva', ...saved];
+}
+const budgetEditable = (scope, row) => scope?.admin && !scope.project.activeAreas?.includes(row.area)
+  && (budgetCategories(scope.project).includes(row.area) || Object.hasOwn(scope.project.categoryBudgets || {}, row.area));
 const label = (id, project) => ({ id, name: project.name || project.projectCode || id });
 const root = (db, id) => db.doc('projects/' + id);
 const groupRef = (db, id) => db.doc('sharedShootMemberships/' + id);
@@ -33,12 +46,13 @@ async function peerCosts(db, projectId, access) {
   const result = [];
   for (const doc of docs.docs) {
     const cost = doc.data();
-    if (!canReadExpense(access, 'areaExpenses', cost)) continue;
-    const local = { id: doc.id, area: cost.area, subcategory: cost.subcategory, amount: cost.cents / 100 };
+    const collectionName = cost.collectionName || 'areaExpenses';
+    if (!canReadExpense(access, collectionName, cost)) continue;
+    const local = { id: doc.id, collectionName, area: cost.area, subcategory: cost.subcategory, amount: cost.cents / 100 };
     if (!sources.has(cost.source)) sources.set(cost.source, await optionalAccess(db, access.actor, cost.source));
     const source = sources.get(cost.source);
-    if (source && canReadTab(source, 'areas') && canReadExpense(source, 'areaExpenses', cost)) {
-      Object.assign(local, { source: label(cost.source, source.project), total: cost.totalCents / 100, description: cost.description });
+    if (source && canReadTab(source, collectionName === 'budgetItems' ? 'presupuesto' : 'areas') && canReadExpense(source, collectionName, cost)) {
+      Object.assign(local, { sourceItemId: cost.itemId || doc.id, source: label(cost.source, source.project), total: cost.totalCents / 100, description: cost.description });
     }
     result.push(local);
   }
@@ -78,11 +92,18 @@ async function sharedShoot(db, actor, input) {
     return { candidates: visible.filter(Boolean) };
   }
   const row = { area: input.area, subcategory: input.subcategory || '' };
+  const collectionName = input.collectionName ?? 'areaExpenses';
+  const budget = collectionName === 'budgetItems';
+  const canUse = budget ? budgetEditable : editable;
+  const distributing = action === 'distributeShootExpense';
+  const existingRow = distributing || (action === 'shootOptions' && input.itemId !== undefined);
+  if (!['areaExpenses', 'budgetItems'].includes(collectionName) || budget && row.subcategory
+    || existingRow && !validId(input.itemId)) deny();
   const configure = action === 'configureShoot';
   if (configure && (!current.globalAdmin || !Array.isArray(input.projectIds))) deny();
   if (!configure && (typeof row.area !== 'string' || !row.area.trim() || typeof row.subcategory !== 'string'
     || row.area.length > 160 || row.subcategory.length > 160 || row.subcategory !== row.subcategory.trim()
-    || row.subcategory.includes('||') || !editable(current, row))) deny();
+    || row.subcategory.includes('||') || !canUse(current, row))) deny();
 
   return db.runTransaction(async tx => {
     const previous = (await tx.get(groupRef(db, projectId))).data();
@@ -118,54 +139,87 @@ async function sharedShoot(db, actor, input) {
       }
       return { configured: true };
     }
-    if (!editable(own, row)) deny();
+    if (!canUse(own, row)) deny();
     if (row.subcategory && !own.project.areaExpenseSubcategories?.[row.area]?.includes(row.subcategory)) {
       const matches = await tx.get(root(db, projectId).collection('areaExpenses').where('area', '==', row.area).where('subcategory', '==', row.subcategory).limit(1));
       if (matches.empty) fail('La subcategoría cambió. Actualizá el proyecto.');
     }
     const choices = ids.filter(id => {
       const scope = scopes.get(id);
-      return editable(scope, row) && compatible(own.project, scope.project)
+      return canUse(scope, row) && compatible(own.project, scope.project)
         && (id === projectId || !row.subcategory || scope.project.areaExpenseSubcategories?.[row.area]?.includes(row.subcategory));
     });
     const all = choices.length === ids.length;
-    if (action === 'shootOptions') return { all, projects: choices.map(id => label(id, scopes.get(id).project)) };
-
     const correcting = action === 'correctShootExpense';
-    const shared = correcting || input.destination === 'all';
-    if (shared ? !all : !choices.includes(input.destination)) deny();
-    const source = shared ? projectId : input.destination;
-    const targets = shared ? ids : [source];
+    const together = correcting || input.destination === 'all';
+    if (action !== 'shootOptions' && (together ? !all : !choices.includes(input.destination))) deny();
+    const source = together || existingRow || action === 'shootOptions' ? projectId : input.destination;
+    const expenses = root(db, source).collection(collectionName);
+    if (correcting && !validId(input.itemId)) deny();
+    const ref = existingRow || correcting ? expenses.doc(input.itemId) : expenses.doc();
+    const snapshot = existingRow ? await tx.get(ref) : null;
+    const original = snapshot?.data();
+    let version;
+    if (existingRow) {
+      if (!original || original.area !== row.area || (original.subcategory || '') !== row.subcategory
+        || original.projectId && original.projectId !== projectId || !canUse(own, original)) deny();
+      if (!own.admin && !canEditScopedExpensePayments(original, actor)) deny();
+      if (original.economicNature === 'internal_estimate' || isInternalBudgetEstimate(original)
+        || original.currency && original.currency !== 'ARS') fail('Sólo se pueden distribuir gastos reales en pesos.');
+      version = digest([projectId, collectionName, ref.id, snapshot.updateTime.seconds, snapshot.updateTime.nanoseconds]);
+    }
+    if (action === 'shootOptions') {
+      if (original?.shootShare) fail('La fila ya fue distribuida. Actualizá la vista.');
+      return { all, projects: choices.map(id => label(id, scopes.get(id).project)),
+        ...(original ? { version, amountCents: Math.round(original.total * 100), description: original.description || '' } : {}) };
+    }
+    if (distributing && input.destination === projectId) fail('La fila ya corresponde a este proyecto.');
+    // On existing rows an exclusive destination moves only the cost. The payable stays on the original.
+    const shared = together || distributing;
+    const targets = together ? ids : [input.destination];
+    const participants = [...new Set([source, ...targets])];
     const description = typeof input.description === 'string' ? input.description.trim() : '';
     const cents = input.amountCents;
-    if (!description || description.length > 300 || !Number.isSafeInteger(cents) || cents < targets.length
+    if ((!description && !distributing) || description.length > (distributing ? 4000 : 300)
+      || !Number.isSafeInteger(cents) || cents < targets.length
       || cents > 1e12 || !validId(input.operationId)) fail('Revisá el concepto y el monto total en pesos.');
-    // The same physical expense submitted from either project competes on a single reservation.
-    const signature = digest([ids, targets, row.area, row.subcategory, normalize(description), cents]);
+    // Keep V1 reservations in the same namespace. Budget rows have a separate source of truth.
+    const keyFor = value => digest([ids, targets, row.area, row.subcategory, normalize(description), value,
+      ...(budget ? [collectionName] : [])]);
+    const signature = keyFor(cents);
     const reservation = db.doc('sharedShootOperations/' + signature);
     const attempt = db.doc('sharedShootRequests/' + digest([actor.uid, input.operationId]));
     const [existing, retry] = await tx.getAll(reservation, attempt);
     if (retry.exists) {
-      if (retry.data().signature !== signature || retry.data().source !== source || retry.data().action !== action
-        || correcting && retry.data().itemId !== input.itemId) fail('El intento corresponde a otro gasto.');
-      return { itemId: retry.data().itemId, source, repeated: true };
+      const prior = retry.data();
+      if (prior.signature !== signature || prior.source !== source || prior.action !== action
+        || (correcting || distributing) && prior.itemId !== input.itemId
+        || distributing && (!original.shootShare || prior.version !== input.version)) fail('El intento corresponde a otro gasto.');
+      return { itemId: prior.itemId, source, repeated: true };
+    }
+    if (distributing) {
+      if (original.shootShare || version !== input.version || typeof original.total !== 'number'
+        || cents !== Math.round(original.total * 100) || (original.description || '').trim() !== description) {
+        fail('La fila cambió o ya tiene reparto. Actualizá el proyecto antes de distribuir.');
+      }
     }
     if (existing.exists) {
       const prior = existing.data();
-      const expense = await tx.get(root(db, prior.source).collection('areaExpenses').doc(prior.itemId));
+      const expense = await tx.get(root(db, prior.source).collection(collectionName).doc(prior.itemId));
       if (shared || expense.exists && expense.data().total === cents / 100 && normalize(expense.data().description) === normalize(description)) {
         fail('Ya se registró este importe y concepto. Revisá el gasto o diferenciá el concepto si es otro.');
       }
     }
-    if (correcting && !validId(input.itemId)) deny();
-    const expenses = root(db, source).collection('areaExpenses');
-    const ref = correcting ? expenses.doc(input.itemId) : expenses.doc();
     const split = portions(targets, cents);
+    if (!split.has(source)) split.set(source, 0);
     const amount = cents / 100;
-    const trace = { source, itemId: ref.id, signature, createdBy: actor.uid, createdAt: now };
+    const trace = { source, itemId: ref.id, signature, createdBy: actor.uid, createdAt: now, collectionName,
+      ...(distributing ? { version } : {}) };
+    // V1 rows keep their document ID. Existing imports can have equal IDs across projects.
+    const peerId = budget || distributing ? digest([source, collectionName, ref.id]) : ref.id;
     if (correcting) {
       const before = (await tx.get(ref)).data();
-      if (!before?.shootShare || before.area !== row.area || before.subcategory !== row.subcategory
+      if (!before?.shootShare || before.shootShare.distributed || before.area !== row.area || before.subcategory !== row.subcategory
         || before.description !== description || before.shootShare.count !== ids.length
         || Math.round(before.total * 100) !== input.previousCents) fail('El gasto cambió. Actualizá la página.');
       if (before.paid || before.paymentLocked || before.invoice || before.thirdPartyPayoutRequired
@@ -173,11 +227,11 @@ async function sharedShoot(db, actor, input) {
           'sharedPaymentRecords', 'otherReceipts'].some(key => before[key]?.length)) {
         fail('El importe ya tiene pagos, documentos o autorizaciones vinculadas.');
       }
-      const peers = await tx.getAll(...ids.filter(id => id !== source).map(id => root(db, id).collection('shootCosts').doc(ref.id)));
+      const peers = await tx.getAll(...ids.filter(id => id !== source).map(id => root(db, id).collection('shootCosts').doc(peerId)));
       if (peers.some(doc => doc.data()?.source !== source || doc.data()?.totalCents !== input.previousCents)) {
         fail('El reparto requiere revisión de administración.');
       }
-      const oldKey = digest([ids, targets, row.area, row.subcategory, normalize(description), input.previousCents]);
+      const oldKey = keyFor(input.previousCents);
       const old = db.doc('sharedShootOperations/' + oldKey);
       if ((await tx.get(old)).data()?.itemId !== ref.id) fail('El gasto ya fue modificado.');
       tx.delete(old);
@@ -185,22 +239,32 @@ async function sharedShoot(db, actor, input) {
     tx.create(attempt, { ...trace, action });
     tx.set(reservation, { ...trace, targets });
     if (correcting) tx.update(ref, { total: amount, unitPrice: amount, 'shootShare.cents': split.get(source), updatedAt: now });
+    else if (distributing) tx.update(ref, {
+      shootShare: { cents: split.get(source), count: participants.length, distributed: true }, updatedAt: now,
+    });
     else tx.create(ref, {
       ...row, projectId: source, description, unit: 'Unidad', quantity: 1, unitPrice: amount, total: amount,
       providerId: '', providerName: '', order: Date.now(), createdBy: actor.uid, createdByEmail: actor.email,
       paymentHistory: [], paymentLocked: false, paymentAuthorIds: [], updatedAt: now, createdAt: now,
       ...(shared ? { shootShare: { cents: split.get(source), count: ids.length } } : {}),
     });
-    for (const id of targets) {
+    for (const id of participants) {
       const project = root(db, id);
       const projectCents = split.get(id);
-      if (shared) tx.update(project, { shootRevision: FieldValue.increment(1), shootAreas: FieldValue.arrayUnion(row.area) });
-      if (id !== source) tx.set(project.collection('shootCosts').doc(ref.id), {
-        ...row, source, description, cents: projectCents, totalCents: cents,
+      if (shared || budget) tx.update(project, {
+        ...(budget ? { budgetRevision: FieldValue.increment(1) } : {}),
+        ...(shared ? { shootRevision: FieldValue.increment(1),
+          [budget ? 'shootBudgetAreas' : 'shootAreas']: FieldValue.arrayUnion(row.area) } : {}),
       });
+      if (id !== source) {
+        const peer = project.collection('shootCosts').doc(peerId);
+        const allocation = { ...row, collectionName, source, itemId: ref.id, description, cents: projectCents, totalCents: cents };
+        if (correcting) tx.set(peer, allocation);
+        else tx.create(peer, allocation);
+      }
       tx.create(project.collection('activityLog').doc(), {
         ...(correcting ? { previousAmount: portions(ids, input.previousCents).get(id) / 100 } : {}),
-        action: correcting ? 'shoot_amount_corrected' : shared ? 'shoot_cost_allocated' : 'shoot_individual_expense', createdBy: actor.uid,
+        collectionName, action: distributing ? 'shoot_existing_distributed' : correcting ? 'shoot_amount_corrected' : shared ? 'shoot_cost_allocated' : 'shoot_individual_expense', createdBy: actor.uid,
         createdAt: now, itemId: ref.id, amount: projectCents / 100, area: row.area, subcategory: row.subcategory,
       });
     }

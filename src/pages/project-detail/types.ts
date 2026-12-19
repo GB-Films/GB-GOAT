@@ -37,6 +37,7 @@ export interface Payment {
 }
 
 export interface BudgetItem {
+  shootShare?: { cents: number; count: number; distributed?: boolean };
   economicNature?: 'internal_estimate';
   crmBaniPost?: Record<string, unknown>;
   sharedInvoices?: Array<{ id: string; amountCents: number; number: string; issuerName: string }>;
@@ -73,7 +74,6 @@ export interface BudgetItem {
 }
 
 export interface AreaExpense extends Omit<BudgetItem, 'order'> {
-  shootShare?: { cents: number; count: number };
   invoiceIntakeSource?: 'ai';
   hasSharedExpensePayments?: boolean;
   subcategory?: string;
