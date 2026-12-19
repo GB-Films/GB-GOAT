@@ -71,6 +71,111 @@ async function commercial(db, id, project, tx) {
   return { ...project, companyName: data.companyName, controlTotalOwnerUnit: data.controlTotalOwnerUnit };
 }
 
+function allocationKey(ids, targets, row, description, cents, collectionName) {
+  // V1 reservations predate the separate budget namespace.
+  return digest([ids, targets, row.area, row.subcategory, normalize(description), cents,
+    ...(collectionName === 'budgetItems' ? [collectionName] : [])]);
+}
+
+// Reconstruct the allocation from the actual peer documents, never from a client-supplied list.
+// Only the private request records the full breakdown. Local logs must not disclose peer identities.
+async function changeDistribution({ db, tx, actor, input, ids, choices, scopes, row, ref, original, version, collectionName, now }) {
+  const source = input.projectId;
+  const budget = collectionName === 'budgetItems';
+  const share = original.shootShare;
+  const cents = Math.round(original.total * 100);
+  const description = original.description || '';
+  const stale = () => fail('El gasto o su reparto cambió. Actualizá el proyecto y revisá la distribución.');
+  if (!share || typeof original.total !== 'number' || !Number.isSafeInteger(cents) || cents < 1 ||
+      typeof description !== 'string' || !Number.isSafeInteger(share.cents)) stale();
+  const peerId = budget || share.distributed ? digest([source, collectionName, ref.id]) : ref.id;
+  const others = ids.filter(id => id !== source);
+  const snapshots = await tx.getAll(...others.map(id => root(db, id).collection('shootCosts').doc(peerId)));
+  const before = new Map([[source, share.cents]]);
+  for (const [i, snap] of snapshots.entries()) {
+    if (!snap.exists) continue;
+    const id = others[i];
+    if (!choices.includes(id)) deny();
+    const cost = snap.data();
+    if (cost.source !== source || (cost.itemId || snap.id) !== ref.id ||
+        (cost.collectionName || 'areaExpenses') !== collectionName || cost.area !== row.area ||
+        (cost.subcategory || '') !== row.subcategory || cost.description !== description.trim() ||
+        cost.totalCents !== cents || !Number.isSafeInteger(cost.cents) || cost.cents <= 0) stale();
+    before.set(id, cost.cents);
+  }
+  const previous = ids.filter(id => before.get(id) > 0);
+  // V2 included the zero-cost origin in the count for an exclusive peer.
+  const legacyExclusive = share.distributed && share.cents === 0 && share.count === 2 && previous.length === 1;
+  if ((!legacyExclusive && previous.length !== share.count) || (previous.length !== 1 && previous.length !== ids.length) ||
+      share.cents < 0 || [...portions(previous, cents)].some(([id, value]) => before.get(id) !== value)) stale();
+  const key = targets => allocationKey(ids, targets, row, description, cents, collectionName);
+  const reserved = targets => db.doc('sharedShootOperations/' + key(targets));
+  const old = await tx.get(reserved(previous));
+  const matches = data => data?.source === source && data.itemId === ref.id &&
+    (data.collectionName || 'areaExpenses') === collectionName;
+  if (!matches(old.data()) || digest(old.data().targets || []) !== digest(previous)) stale();
+  const currentDestination = previous.length === 1 ? previous[0] : 'all';
+  const revision = digest([version, ids, ...snapshots.map(s => s.exists ? [s.updateTime.seconds, s.updateTime.nanoseconds] : null)]);
+  if (input.action === 'shootOptions') {
+    return { all: choices.length === ids.length, projects: choices.map(id => label(id, scopes.get(id).project)),
+      version: revision, amountCents: cents, description, currentDestination };
+  }
+  const targets = input.destination === 'all' ? ids : [input.destination];
+  if (!targets.every(id => choices.includes(id)) || !validId(input.operationId)) deny();
+  if (cents < targets.length || input.amountCents !== cents || input.description !== description.trim()) stale();
+  const attempt = db.doc('sharedShootRequests/' + digest([actor.uid, input.operationId]));
+  const retry = (await tx.get(attempt)).data();
+  const signature = key(targets);
+  if (retry) {
+    if (!matches(retry) || retry.action !== input.action || retry.signature !== signature ||
+        retry.version !== input.version || currentDestination !== input.destination ||
+        !Object.keys(retry.before).every(id => choices.includes(id))) stale();
+    return { source, itemId: ref.id, repeated: true };
+  }
+  if (input.version !== revision || currentDestination === input.destination) stale();
+  const next = await tx.get(reserved(targets));
+  // A prior individual entry can already hold its own exclusive reservation.
+  if (next.exists && !matches(next.data())) fail('Ya hay otro gasto con ese concepto e importe en el destino.');
+  const after = portions(targets, cents);
+  if (!after.has(source)) after.set(source, 0);
+  const affected = [...new Set([...before.keys(), ...after.keys()])];
+  const marker = budget ? 'shootBudgetAreas' : 'shootAreas';
+  const release = new Set();
+  for (const id of affected) {
+    if (!choices.includes(id)) deny();
+    if (after.has(id)) continue;
+    const project = root(db, id);
+    const incoming = await tx.get(project.collection('shootCosts').where('area', '==', row.area).select('collectionName'));
+    if (incoming.docs.some(doc => doc.id !== peerId &&
+        (doc.data().collectionName || 'areaExpenses') === collectionName)) continue;
+    const local = await tx.get(project.collection(collectionName).where('area', '==', row.area).select('shootShare'));
+    if (!local.docs.some(doc => doc.data().shootShare)) release.add(id);
+  }
+  const trace = { source, itemId: ref.id, collectionName, createdBy: actor.uid, createdAt: now, signature };
+  tx.create(attempt, { ...trace, action: input.action, version: revision,
+    before: Object.fromEntries(before), after: Object.fromEntries(after) });
+  tx.delete(old.ref);
+  tx.set(next.ref, { ...trace, targets });
+  tx.update(ref, { 'shootShare.cents': after.get(source), 'shootShare.count': targets.length, updatedAt: now });
+  for (const id of affected) {
+    const project = root(db, id);
+    const local = after.get(id) || 0;
+    tx.update(project, { shootRevision: FieldValue.increment(1),
+      ...(budget ? { budgetRevision: FieldValue.increment(1) } : {}),
+      [marker]: release.has(id) ? FieldValue.arrayRemove(row.area) : FieldValue.arrayUnion(row.area) });
+    if (id !== source) {
+      const peer = project.collection('shootCosts').doc(peerId);
+      if (local) tx.set(peer, { ...row, collectionName, source, itemId: ref.id, description: description.trim(),
+        cents: local, totalCents: cents });
+      else tx.delete(peer);
+    }
+    tx.create(project.collection('activityLog').doc(), { collectionName, action: 'shoot_cost_redistributed',
+      createdBy: actor.uid, createdAt: now, itemId: ref.id, previousAmount: (before.get(id) || 0) / 100,
+      amount: local / 100, area: row.area, subcategory: row.subcategory });
+  }
+  return { itemId: ref.id, source };
+}
+
 async function sharedShoot(db, actor, input) {
   const { projectId, action } = input;
   if (!validId(projectId)) deny();
@@ -96,7 +201,8 @@ async function sharedShoot(db, actor, input) {
   const budget = collectionName === 'budgetItems';
   const canUse = budget ? budgetEditable : editable;
   const distributing = action === 'distributeShootExpense';
-  const existingRow = distributing || (action === 'shootOptions' && input.itemId !== undefined);
+  const modifying = action === 'redistributeShootExpense' || (action === 'shootOptions' && input.modify === true);
+  const existingRow = modifying || distributing || (action === 'shootOptions' && input.itemId !== undefined);
   if (!['areaExpenses', 'budgetItems'].includes(collectionName) || budget && row.subcategory
     || existingRow && !validId(input.itemId)) deny();
   const configure = action === 'configureShoot';
@@ -105,7 +211,7 @@ async function sharedShoot(db, actor, input) {
     || row.area.length > 160 || row.subcategory.length > 160 || row.subcategory !== row.subcategory.trim()
     || row.subcategory.includes('||') || !canUse(current, row))) deny();
 
-  return db.runTransaction(async tx => {
+  const transact = async tx => {
     const previous = (await tx.get(groupRef(db, projectId))).data();
     const ids = configure ? [...input.projectIds].sort() : previous?.ids;
     if (!ids || !ids.includes(projectId) || ids.length < 2 || ids.length > 8 || !ids.every(validId)
@@ -163,11 +269,13 @@ async function sharedShoot(db, actor, input) {
     if (existingRow) {
       if (!original || original.area !== row.area || (original.subcategory || '') !== row.subcategory
         || original.projectId && original.projectId !== projectId || !canUse(own, original)) deny();
-      if (!own.admin && !canEditScopedExpensePayments(original, actor)) deny();
+      // A cost-only redistribution never edits the expense details or payment records.
+      if (!modifying && !own.admin && !canEditScopedExpensePayments(original, actor)) deny();
       if (original.economicNature === 'internal_estimate' || isInternalBudgetEstimate(original)
         || original.currency && original.currency !== 'ARS') fail('Sólo se pueden distribuir gastos reales en pesos.');
       version = digest([projectId, collectionName, ref.id, snapshot.updateTime.seconds, snapshot.updateTime.nanoseconds]);
     }
+    if (modifying) return changeDistribution({ db, tx, actor, input, ids, choices, scopes, row, ref, original, version, collectionName, now });
     if (action === 'shootOptions') {
       if (original?.shootShare) fail('La fila ya fue distribuida. Actualizá la vista.');
       return { all, projects: choices.map(id => label(id, scopes.get(id).project)),
@@ -183,9 +291,7 @@ async function sharedShoot(db, actor, input) {
     if ((!description && !distributing) || description.length > (distributing ? 4000 : 300)
       || !Number.isSafeInteger(cents) || cents < targets.length
       || cents > 1e12 || !validId(input.operationId)) fail('Revisá el concepto y el monto total en pesos.');
-    // Keep V1 reservations in the same namespace. Budget rows have a separate source of truth.
-    const keyFor = value => digest([ids, targets, row.area, row.subcategory, normalize(description), value,
-      ...(budget ? [collectionName] : [])]);
+    const keyFor = value => allocationKey(ids, targets, row, description, value, collectionName);
     const signature = keyFor(cents);
     const reservation = db.doc('sharedShootOperations/' + signature);
     const attempt = db.doc('sharedShootRequests/' + digest([actor.uid, input.operationId]));
@@ -220,7 +326,7 @@ async function sharedShoot(db, actor, input) {
     if (correcting) {
       const before = (await tx.get(ref)).data();
       if (!before?.shootShare || before.shootShare.distributed || before.area !== row.area || before.subcategory !== row.subcategory
-        || before.description !== description || before.shootShare.count !== ids.length
+        || before.description !== description || before.shootShare.cents <= 0 || before.shootShare.count !== ids.length
         || Math.round(before.total * 100) !== input.previousCents) fail('El gasto cambió. Actualizá la página.');
       if (before.paid || before.paymentLocked || before.invoice || before.thirdPartyPayoutRequired
         || ['paymentHistory', 'invoices', 'sharedInvoices', 'sharedReceipts', 'sharedPaymentIds',
@@ -240,7 +346,7 @@ async function sharedShoot(db, actor, input) {
     tx.set(reservation, { ...trace, targets });
     if (correcting) tx.update(ref, { total: amount, unitPrice: amount, 'shootShare.cents': split.get(source), updatedAt: now });
     else if (distributing) tx.update(ref, {
-      shootShare: { cents: split.get(source), count: participants.length, distributed: true }, updatedAt: now,
+      shootShare: { cents: split.get(source), count: targets.length, distributed: true }, updatedAt: now,
     });
     else tx.create(ref, {
       ...row, projectId: source, description, unit: 'Unidad', quantity: 1, unitPrice: amount, total: amount,
@@ -269,6 +375,14 @@ async function sharedShoot(db, actor, input) {
       });
     }
     return { itemId: ref.id, source };
-  });
+  };
+  try {
+    return await db.runTransaction(transact);
+  } catch (error) {
+    // A competing commit can close a query transaction without returning Firestore's retryable ABORTED code.
+    // Replay once with the same request key and recheck all rights, version and reservations.
+    if (action !== 'redistributeShootExpense' || error.code !== 3 || error.details !== 'Transaction is invalid or closed.') throw error;
+    return db.runTransaction(transact);
+  }
 }
 module.exports = { sharedShoot, peerCosts, portions };
