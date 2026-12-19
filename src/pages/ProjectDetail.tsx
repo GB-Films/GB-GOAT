@@ -112,7 +112,7 @@ import {
 } from '../lib/projectAccess';
 import { IncomingShares, LocalShare, ShootDialog, type ShootDialogState } from './project-detail/SharedShoot';
 import { withShootCosts } from '../lib/projectScopedData';
-import { expenseCost, incomingCost, shootCosts, sharedBudgetSpent, calculateProjectResult, getPaymentTotal } from '../lib/projectFinance';
+import { expenseCost, incomingCost, shootCosts, sharedBudgetSpent, useAssignedEstimate, calculateProjectResult, getPaymentTotal } from '../lib/projectFinance';
 import { isInternalBudgetEstimate } from '../lib/internalBudgetEstimate';
 import { resolveResultIncidences } from '../lib/resultIncidences';
 import { filterProviderBalances } from '../lib/providerPaymentStatus';
@@ -4151,7 +4151,9 @@ export default function ProjectDetail() {
     const editable = budget ? canEditMainBudget && !activeAreas.includes(item.area)
       : canEditAreaExpense(item) && (isProjectAdmin || canEditScopedExpenseDetails(item, user?.uid || '', currentUserEmail));
     const state = { scope: loadScope, area: item.area, subcategory: item.subcategory, collectionName };
-    if (item.shootShare) return <LocalShare item={item} correct={editable ? () => setShootDialog({ ...state, correction: item }) : undefined} />;
+    if (item.shootShare) return <LocalShare item={item}
+      modify={(budget ? editable : canEditAreaExpense(item)) ? () => setShootDialog({ ...state, existing: item }) : undefined}
+      correct={editable ? () => setShootDialog({ ...state, correction: item }) : undefined} />;
     return editable && Number(item.total) > 0 && <button type="button"
       className="mt-1 rounded border border-indigo-200 bg-indigo-50 px-2 py-1 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
       onClick={() => setShootDialog({ ...state, existing: item })}>Distribuir</button>;
@@ -4984,7 +4986,7 @@ export default function ProjectDetail() {
         const balance = assigned - spent;
         const usedPercent = assigned > 0 ? Math.min(100, (spent / assigned) * 100) : 0;
 
-        return { area, assigned, spent, balance, usedPercent, actualCost: isProjectAdmin && (spent === 0 || budgetItems.some(item => item.area === area && isInternalBudgetEstimate(item))) ? assigned : spent };
+        return { area, assigned, spent, balance, usedPercent, actualCost: isProjectAdmin && useAssignedEstimate(area, spent, budgetItems, areaExpenses) ? assigned : spent };
       })
       .filter((row) => row.assigned > 0 || row.spent > 0 || !isProjectAdmin);
   }, [areaExpenses, areaExpenseSubcategoriesByArea, budgetItems, categories, isProjectAdmin, project?.shootCosts, project?.categoryBudgets, project?.areaExpenseSubcategoryBudgets, userAllowedSubcategories, userPermissions]);

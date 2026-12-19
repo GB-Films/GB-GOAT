@@ -53,7 +53,7 @@ export function ProviderWorkList({ works, emptyMessage = 'Todavía no tenés tra
       </summary>
       <div className="divide-y divide-slate-100 border-t border-slate-200">{project.works.map(work => <article key={work.key} className="grid gap-2 bg-slate-50 p-4 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start lg:gap-4">
         <div className="min-w-0"><p className="break-words text-xs font-medium text-slate-800">{work.description || 'Sin descripción'}</p>
-          {work.shootCount && <span className="text-xs text-indigo-700">Rodaje compartido · {work.shootCount} videos</span>}
+          {work.shootCount && <span className="text-xs text-indigo-700">Rodaje · un solo trabajo</span>}
           {work.area && <span className="mt-1 inline-block rounded bg-indigo-50 px-1.5 py-0.5 text-xs font-medium text-indigo-700">{work.area}</span>}
           {work.markedPaidWithoutDetails && <p className="mt-1 text-xs text-amber-800">Marcado pagado; sin detalle cargado.</p>}
           {!!work.payments?.length && <details className="mt-1 text-xs text-slate-500"><summary className="cursor-pointer rounded py-1 transition-colors hover:text-indigo-700">{work.payments.length === 1 ? 'Ver pago' : `Ver ${work.payments.length} pagos`}</summary><ul className="mt-1 space-y-1">{work.payments.map(payment => <li key={payment.id} className="break-words"><b className="font-medium text-emerald-700">{money(payment.amount, currencyOf(work))}</b>{/^\d{4}-\d{2}-\d{2}/.test(payment.date || '') && <span> · {payment.date!.slice(0, 10).split('-').reverse().join('/')}</span>}{payment.detail && <span> · {payment.detail}</span>}</li>)}</ul></details>}

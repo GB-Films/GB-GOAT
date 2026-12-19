@@ -49,6 +49,13 @@ export function sharedBudgetSpent(project: any, items: any[], area: string) {
     .reduce((total, item) => total + expenseCost(item), incoming);
 }
 
+// A line explicitly assigned 100% elsewhere is a known zero, not an unused budget.
+export function useAssignedEstimate(area: string, actual: number, budget: any[], expenses: any[]) {
+  if (budget.some(item => item.area === area && isInternalBudgetEstimate(item))) return true;
+  const allocatedAway = (item: any) => item.area === area && item.shootShare?.cents === 0;
+  return actual === 0 && !budget.some(allocatedAway) && !expenses.some(allocatedAway);
+}
+
 export const calculateProjectResult = (project: any, budgetItems: any[], areaExpenses: any[]) => {
   const configuredCategories = Array.isArray(project?.categories) ? project.categories : [];
   const categories = Array.from(new Set([
@@ -66,8 +73,7 @@ export const calculateProjectResult = (project: any, budgetItems: any[], areaExp
         .filter(item => !isInternalBudgetEstimate(item))
         .filter((item) => item?.area === area)
         .reduce((total, item) => total + expenseCost(item), incomingCost(project, area) + sharedBudgetSpent(project, budgetItems, area));
-      const hasInternalGlobal = budgetItems.some(item => item?.area === area && isInternalBudgetEstimate(item));
-      return { area, total: hasInternalGlobal ? assigned : actual > 0 ? actual : assigned };
+      return { area, total: useAssignedEstimate(area, actual, budgetItems, areaExpenses) ? assigned : actual };
     })
     .filter((item) => item.total > 0);
 
