@@ -43,7 +43,7 @@ try {
     db.doc('providers/new-supplier').set(supplier),
     db.doc('providers/established').set({ ...supplier, name: 'Alicia', lastName: 'Sol', email: 'previo@example.test' }),
     db.doc('providers/corp').set({ ...supplier, type: 'empresa', businessName: 'Música del Sur' }),
-    ...Array.from({ length: 22 }, (_, index) => db.doc(`providers/common-${index}`).set({ type: 'empresa', businessName: `Proveedor común ${index}` })),
+    ...Array.from({ length: 257 }, (_, index) => db.doc(`providers/common-${index}`).set({ type: 'empresa', businessName: `Proveedor común ${index}` })),
     source('editable').set(row({ otherReceipts: [receipt] })),
     source('prior').set(row({ providerId: 'established', providerName: 'Alicia Sol' })),
     source('legacy-call').set(row()),
@@ -201,6 +201,63 @@ try {
   assert.equal((await call('projectScopedSnapshot', {}, 'owner')).providers.find(item => item.id === 'new-supplier').bankAccount_cbu, supplier.bankAccount_cbu);
   await assert.rejects(call('projectScopedAttachment', { projectId: 'other', collectionName: 'areaExpenses',
     itemId: 'editable', kind: 'invoices', fileId: 'native' }), { code: 'permission-denied' });
+  // Explicit account grant, independent of project role or the general directory.
+  const grantee = 'area-lead';
+  const leadClient = env.authenticatedContext(grantee, claims(grantee)).firestore();
+  const appOwner = env.authenticatedContext('root', {email:'info@granbertafilms.com',email_verified:true}).firestore();
+  const flag = {canSelectExpenseProviders:true};
+  const leadMember = db.doc('projects/film/collaborators/' + claims(grantee).email);
+  const browse = (offset = 0, query = '', uid = grantee, item = 'new-row') => lookup(item,query,{offset},uid);
+  const denied = request => assert.rejects(request,{code:'permission-denied'});
+  await source('new-row').set(row({createdBy:grantee,createdByEmail:claims(grantee).email,description:'',total:0}));
+  await source('admin-row').set(row({providerId:'established',providerName:'Alicia Sol'}));
+  await leadMember.update({...flag,allowedTabs:['areas']});
+  await denied(lookup('new-row','',{...flag,offset:0},grantee));
+  await denied(browse(0,'','producer'));
+  await assertFails(updateDoc(doc(leadClient,'users/'+grantee),flag));
+  await assertFails(updateDoc(doc(projectAdmin,'users/'+grantee),flag));
+  await assertFails(updateDoc(doc(owner,'users/'+grantee),flag));
+  await assertSucceeds(updateDoc(doc(appOwner,'users/'+grantee),flag));
+  await denied(call('productionProviderDirectory',{},grantee));
+  await denied(call('productionProviderDetail',{providerId:'new-supplier'},grantee));
+  await assertFails(getDoc(doc(leadClient,'providers/new-supplier')));
+  await assertFails(getDocs(collection(leadClient,'providers')));
+  const directory = [];
+  for (let offset=0;offset<260;offset+=40) {
+    const result = await browse(offset);
+    assert.equal(result.total,260);
+    assert.equal(result.providers.length,Math.min(40,260-offset));
+    for (const option of result.providers) assert.deepEqual(Object.keys(option).sort(),['id','name']);
+    directory.push(...result.providers);
+  }
+  assert.equal(new Set(directory.map(p=>p.id)).size,260);
+  assert.ok((await browse(0,'a')).providers.length);
+  assert.deepEqual((await browse(0,'musica sur')).providers,[{id:'corp',name:'Música del Sur'}]);
+  await assert.rejects(browse(-1),{code:'invalid-argument'});
+  for (const key of ['excluded','inactive','no-row','budget-only']) await denied(browse(0,'',grantee,key));
+  for (const key of ['linked','authority','admin-paid','shared']) await assert.rejects(browse(0,'',grantee,key),{code:'failed-precondition'});
+  await denied(lookup('editable','',{projectId:'other',offset:0},grantee));
+  await denied(assign('editable',{projectId:'other'},grantee));
+  await leadMember.update({uid:'someone-else'});
+  await denied(browse());
+  await leadMember.update({uid:grantee,canEditBudgetAreas:false});
+  await denied(browse());
+  await denied(assign('new-row',{},grantee));
+  await leadMember.update({canEditBudgetAreas:true});
+  assert.equal((await assign('new-row',{},grantee)).provider.id,'new-supplier');
+  await leadMember.update({role:'jefe_produccion'});
+  assert.equal((await browse(0,'',grantee,'admin-row')).total,260);
+  assert.equal((await assign('admin-row',{providerId:'corp'},grantee)).provider.id,'corp');
+  assert.equal((await source('admin-row').get()).data().providerIdentityOnly,true);
+  const scoped = await call('projectScopedSnapshot',{},grantee);
+  assert.equal(scoped.providers.find(p=>p.id==='corp').bankAccount_cbu,undefined);
+  await leadMember.update({role:'jefe_area'});
+  await source('revoked').set(row());
+  await browse(0,'',grantee,'revoked');
+  await assertSucceeds(updateDoc(doc(appOwner,'users/'+grantee),{canSelectExpenseProviders:deleteField()}));
+  await denied(assign('revoked',{},grantee));
+  await denied(browse(0,'',grantee,'revoked'));
+  console.log('PASS account-only picker: 260 distinct names, both project roles, scoped assignment, privacy and revocation');
   console.log('PASS scoped provider picker, restrictions, concurrency and post-assignment privacy');
 } finally {
   await env.cleanup();

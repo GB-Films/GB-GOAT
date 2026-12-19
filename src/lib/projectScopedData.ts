@@ -24,11 +24,11 @@ export async function editScopedAreaExpense(projectId: string, itemId: string, u
 
 export type ScopedProviderOption = { id: string; name: string };
 
-export async function searchScopedExpenseProviders(projectId: string, itemId: string, updatedAt: unknown, query: string) {
-  const response = await providerFinanceRequest({
+export async function searchScopedExpenseProviders(projectId: string, itemId: string, updatedAt: unknown, query: string, offset?: number) {
+  return providerFinanceRequest({
     action: 'searchScopedExpenseProviders', projectId, itemId, expectedUpdatedAt: expenseRevision(updatedAt), query,
-  }) as { providers: ScopedProviderOption[] };
-  return response.providers;
+    ...(offset === undefined ? {} : { offset }),
+  }) as Promise<{ providers: ScopedProviderOption[]; total?: number }>;
 }
 
 export function assignScopedExpenseProvider(projectId: string, itemId: string, updatedAt: unknown, providerId: string, confirmedPaidEdit = false) {
