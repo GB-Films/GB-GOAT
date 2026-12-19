@@ -4019,6 +4019,8 @@ export default function ProjectDetail() {
   };
 
   const isProductionLead = userPermissions?.role === 'jefe_produccion';
+  const browseExpenseProviders = !isProjectAdmin && profile?.canSelectExpenseProviders === true
+    && (isProductionLead || userPermissions?.role === 'jefe_area');
   const canEditProjectOperations = isProjectAdmin || isProductionLead;
   const canManageProjectRoles = isProjectAdmin;
   const canAssignProjectAreas = isProjectAdmin || isProductionLead && activeTab === 'permisos';
@@ -6931,7 +6933,8 @@ export default function ProjectDetail() {
                                         onDelete={deleteAreaExpense}
                                         type="provider" collectionName="areaExpenses"
                                         canCopyProviderInfo
-                                        onSelectScopedProvider={!isProjectAdmin && isProductionLead ? selectScopedExpenseProvider : undefined}
+                                        browseExpenseProviders={browseExpenseProviders}
+                                        onSelectScopedProvider={!isProjectAdmin && (isProductionLead || browseExpenseProviders) ? selectScopedExpenseProvider : undefined}
                                         onCreateProviderInvite={(row) => createProviderInviteForItem(row, 'areaExpenses')}
                                         onDetachProviderInvite={isProjectAdmin ? row => detachProviderInviteForItem(row, 'areaExpenses') : undefined}
                                         creatingProviderInvite={!!generatingProviderInviteLinks[`areaExpenses-${item.id}`]}
@@ -7219,7 +7222,8 @@ export default function ProjectDetail() {
                                   onDelete={deleteAreaExpense}
                                   type="provider" collectionName="areaExpenses"
                                   canCopyProviderInfo
-                                  onSelectScopedProvider={!isProjectAdmin && isProductionLead ? selectScopedExpenseProvider : undefined}
+                                  browseExpenseProviders={browseExpenseProviders}
+                                  onSelectScopedProvider={!isProjectAdmin && (isProductionLead || browseExpenseProviders) ? selectScopedExpenseProvider : undefined}
                                   onCreateProviderInvite={(row) => createProviderInviteForItem(row, 'areaExpenses')}
                                   onDetachProviderInvite={isProjectAdmin ? row => detachProviderInviteForItem(row, 'areaExpenses') : undefined}
                                   creatingProviderInvite={!!generatingProviderInviteLinks[`areaExpenses-${item.id}`]}

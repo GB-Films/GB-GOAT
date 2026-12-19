@@ -6,7 +6,7 @@ const { projectFinanceAccess } = require('./projectFinanceAccess');
 const { canEditAreaExpense, deny } = require('./projectReadScope');
 const { paymentDatesVersion, scopedFiles, wire } = require('./projectScopedReads');
 const { fail, hash, id, list } = require('./providerPortalModel');
-const { checkPickerExpense, checkUnlinkedExpense, createScopedProviderPicker, providerName } = require('./scopedProviderPicker');
+const { canBrowseExpenseProviders, checkPickerExpense, checkUnlinkedExpense, createScopedProviderPicker, providerName } = require('./scopedProviderPicker');
 const { canEditScopedExpensePayments, hasPayments, hasSharedPayments } = require('./scopedExpensePayments');
 const { retainOriginalFileOwners } = require('./providerExpenseFiles');
 
@@ -134,8 +134,11 @@ function createScopedAreaExpenseEdits({ db, inspectUpload }) {
       const view = row => wire(scopedFiles(projectId, collectionName, { ...row, id: itemId }));
       const updatedAt = Timestamp.fromMillis(Math.max(Date.now(), (expense.updatedAt?.toMillis?.() ?? 0) + 1));
       if (input.action === 'searchScopedExpenseProviders' || input.action === 'assignScopedExpenseProvider') {
-        await checkPickerExpense({ tx, db, access, actor, expense, scope, expectedUpdatedAt: input.expectedUpdatedAt });
-        if (input.action === 'searchScopedExpenseProviders') return;
+        const browse = await checkPickerExpense({ tx, db, access, actor, expense, scope, expectedUpdatedAt: input.expectedUpdatedAt });
+        if (input.action === 'searchScopedExpenseProviders') {
+          if (input.offset !== undefined && !browse) deny();
+          return { offset: input.offset };
+        }
 
         const providerId = id(input.providerId);
         const provider = (await tx.get(db.doc(`providers/${providerId}`))).data();
@@ -155,7 +158,7 @@ function createScopedAreaExpenseEdits({ db, inspectUpload }) {
       if (input.action === 'editScopedAreaExpense') {
         if (hasPayments(expense) && (isInternalBudgetEstimate(expense) || !list(access.project.activeAreas).includes(expense.area))) deny();
         const updates = prepareChanges(expense, input, access, actor);
-        if (!access.admin && (access.collaborator?.role === 'jefe_produccion' || hasPayments(expense)) && Object.hasOwn(updates, 'providerId')
+        if (!access.admin && (access.collaborator?.role === 'jefe_produccion' || canBrowseExpenseProviders(access, actor) || hasPayments(expense)) && Object.hasOwn(updates, 'providerId')
           && (updates.providerId !== (expense.providerId || '') || expense.providerInviteLink && input.updates.providerInviteLink === null))
           await checkUnlinkedExpense({ tx, db, expense, scope });
         if (updates.providerId) {
@@ -261,7 +264,7 @@ function createScopedAreaExpenseEdits({ db, inspectUpload }) {
       tx.update(ref, updates);
       return { expense: view({ ...expense, ...updates }) };
     });
-    return input.action === 'searchScopedExpenseProviders' ? { providers: await searchProviders(input.query) } : result;
+    return input.action === 'searchScopedExpenseProviders' ? searchProviders(input.query, result.offset) : result;
   };
 }
 

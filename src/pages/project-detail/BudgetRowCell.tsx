@@ -33,12 +33,13 @@ interface BudgetRowCellProps {
   canCopyProviderInfo?: boolean;
   onCreateProviderInvite?: (item: any) => Promise<boolean | void> | boolean | void;
   onDetachProviderInvite?: (item: any) => Promise<boolean>;
+  browseExpenseProviders?: boolean;
   onSelectScopedProvider?: (item: any, option: ScopedProviderOption) => Promise<void>;
   creatingProviderInvite?: boolean;
   registrationEvidence?: RegistrationEvidence;
 }
 
-export function BudgetRowCell({ item, collectionName, providers, onUpdate, type, onManagePayment, disabledPayment, disabled, readOnlyReason, canCopyProviderInfo, onCreateProviderInvite, onDetachProviderInvite, onSelectScopedProvider, creatingProviderInvite, registrationEvidence }: BudgetRowCellProps) {
+export function BudgetRowCell({ item, collectionName, providers, onUpdate, type, onManagePayment, disabledPayment, disabled, readOnlyReason, canCopyProviderInfo, onCreateProviderInvite, onDetachProviderInvite, browseExpenseProviders, onSelectScopedProvider, creatingProviderInvite, registrationEvidence }: BudgetRowCellProps) {
   const { id: projectId } = useParams();
   const { records: linkedRecords } = useContext(InvoiceContext);
   const [isEditingProvider, setIsEditingProvider] = useState(false);
@@ -46,7 +47,9 @@ export function BudgetRowCell({ item, collectionName, providers, onUpdate, type,
   const [showProviderDetail, setShowProviderDetail] = useState(false);
   const [providerSearch, setProviderSearch] = useState('');
   const scopedPicker = Boolean(onSelectScopedProvider);
-  const [searchResult, setSearchResult] = useState<{ key: string; options?: ScopedProviderOption[]; error?: string }>();
+  const browse = Boolean(scopedPicker && browseExpenseProviders);
+  const [pageStart, setPageStart] = useState(0);
+  const [searchResult, setSearchResult] = useState<{ key: string; options?: ScopedProviderOption[]; total?: number; error?: string }>();
   const [savingProvider, setSavingProvider] = useState(false);
   const [providerSaveError, setProviderSaveError] = useState('');
   const [fieldDraft, setFieldDraft] = useState<string>();
@@ -56,10 +59,10 @@ export function BudgetRowCell({ item, collectionName, providers, onUpdate, type,
   const [savingField, setSavingField] = useState(false);
   const [fieldError, setFieldError] = useState('');
   const query = providerSearch.trim();
-  const canRunSearch = query.replace(/[^\p{L}\p{N}]/gu, '').length >= 3;
+  const canRunSearch = browse || query.replace(/[^\p{L}\p{N}]/gu, '').length >= 3;
   const seconds = item.updatedAt?.seconds;
   const nanoseconds = item.updatedAt?.nanoseconds;
-  const searchKey = JSON.stringify([projectId, item.id, seconds, nanoseconds, query]);
+  const searchKey = JSON.stringify([projectId, item.id, seconds, nanoseconds, query, browse, pageStart]);
   const currentResult = searchResult?.key === searchKey ? searchResult : undefined;
   const [detachingProviderInvite, setDetachingProviderInvite] = useState(false);
   const [copiedProviderField, setCopiedProviderField] = useState('');
@@ -68,16 +71,17 @@ export function BudgetRowCell({ item, collectionName, providers, onUpdate, type,
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!scopedPicker || !isEditingProvider || disabled || !projectId || !canRunSearch) return;
+    if (!isEditingProvider) { setPageStart(0); setSearchResult(undefined); return; }
+    if (!scopedPicker || disabled || readOnlyReason || !projectId || !canRunSearch) return;
     let current = true;
     const timer = window.setTimeout(() => {
-      searchScopedExpenseProviders(projectId, item.id, { seconds, nanoseconds }, query).then(
-        options => { if (current) setSearchResult({ key: searchKey, options }); },
+      searchScopedExpenseProviders(projectId, item.id, { seconds, nanoseconds }, query, browse ? pageStart : undefined).then(
+        ({ providers, total }) => { if (current) setSearchResult({ key: searchKey, options: providers, total }); },
         error => { if (current) setSearchResult({ key: searchKey, error: error instanceof Error ? error.message : 'No pudimos buscar. Volvé a intentar.' }); },
       );
     }, 250);
     return () => { current = false; window.clearTimeout(timer); };
-  }, [scopedPicker, isEditingProvider, disabled, projectId, item.id, seconds, nanoseconds, canRunSearch, query, searchKey]);
+  }, [scopedPicker, browse, pageStart, isEditingProvider, disabled, readOnlyReason, projectId, item.id, seconds, nanoseconds, canRunSearch, query, searchKey]);
 
   const selectProvider = async (option: ScopedProviderOption) => {
     if (onSelectScopedProvider) {
@@ -326,11 +330,18 @@ export function BudgetRowCell({ item, collectionName, providers, onUpdate, type,
                   maxLength={scopedPicker ? 100 : undefined}
                   disabled={savingProvider}
                   value={providerSearch}
-                  onChange={(e) => { setProviderSearch(e.target.value); setProviderSaveError(''); setSearchResult(undefined); }}
+                  onChange={(e) => { setProviderSearch(e.target.value); setPageStart(0); setProviderSaveError(''); setSearchResult(undefined); }}
                   className="w-full px-3 py-2 bg-slate-50 rounded border border-slate-100 outline-none focus:border-black text-[10px] font-medium"
                 />
               </div>
-              <div className="max-h-52 overflow-y-auto custom-scrollbar">
+              {browse && !!currentResult?.total && <div className="mb-1 flex items-center justify-between gap-1 text-[11px]">
+                <button type="button" disabled={savingProvider || !pageStart} className="rounded border p-1 text-blue-700 disabled:text-slate-400"
+                  onClick={() => setPageStart(Math.max(0, pageStart - 40))}>Anterior</button>
+                <span role="status">{pageStart + 1}–{pageStart + (currentResult.options?.length || 0)} de {currentResult.total}</span>
+                <button type="button" disabled={savingProvider || pageStart + 40 >= currentResult.total} className="rounded border p-1 text-blue-700 disabled:text-slate-400"
+                  onClick={() => setPageStart(pageStart + 40)}>Siguiente</button>
+              </div>}
+              <div key={searchKey} className="max-h-52 overflow-y-auto custom-scrollbar">
                 {(item.providerId || item.providerName) && (collectionName !== 'areaExpenses' || !item.paid && !item.paymentHistory?.length) && <button disabled={savingProvider}
                   onClick={() => {
                     onUpdate(item.id, { providerId: '', providerName: '' });

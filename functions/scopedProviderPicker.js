@@ -18,8 +18,20 @@ function providerName(data) {
     : names || text(data.fullName)).slice(0, 300);
 }
 
+// Only the app owner can write this field on users/{uid}. Never trust a project flag or request claim.
+function canBrowseExpenseProviders(access, actor) {
+  const member = access.collaborator;
+  return access.user?.canSelectExpenseProviders === true
+    && access.user.email?.trim().toLowerCase() === actor.email
+    && (!access.user.uid || access.user.uid === actor.uid)
+    && ['jefe_area', 'jefe_produccion'].includes(member?.role)
+    && (!member.uid || member.uid === actor.uid)
+    && (!member.email || member.email.trim().toLowerCase() === actor.email);
+}
+
 async function checkPickerExpense({ tx, db, access, actor, expense, scope, expectedUpdatedAt }) {
-  if (access.admin || access.collaborator?.role !== 'jefe_produccion' || !canEditAreaExpense(access, expense)
+  const browse = canBrowseExpenseProviders(access, actor);
+  if (access.admin || (!browse && access.collaborator?.role !== 'jefe_produccion') || !canEditAreaExpense(access, expense)
     || isInternalBudgetEstimate(expense) || !list(access.project.activeAreas).includes(expense.area)) deny();
 
   const revision = expense.updatedAt?.seconds == null ? null : [expense.updatedAt.seconds, expense.updatedAt.nanoseconds || 0];
@@ -31,6 +43,7 @@ async function checkPickerExpense({ tx, db, access, actor, expense, scope, expec
     || list(expense.sharedPaymentIds).length || list(expense.sharedPaymentRecords).length)
     throw new HttpsError('failed-precondition', 'El gasto tiene una autorización de cobro o comprobantes compartidos. Consultá a Administración.');
   await checkUnlinkedExpense({ tx, db, expense, scope });
+  return browse;
 }
 
 async function checkUnlinkedExpense({ tx, db, expense, scope }) {
@@ -64,14 +77,19 @@ function createScopedProviderPicker(db) {
     return catalog;
   }
 
-  return async query => {
+  return async (query, offset) => {
     if (typeof query !== 'string' || query.length > 100) throw new HttpsError('invalid-argument', 'Ingresá un nombre de hasta 100 caracteres.');
     const normalized = normalizeName(query);
-    if (normalized.replace(/ /g, '').length < 3) return [];
+    const browse = offset !== undefined;
+    if (!browse && normalized.replace(/ /g, '').length < 3) return { providers: [] };
+    if (browse && (!Number.isSafeInteger(offset) || offset < 0 || offset >= catalogLimit))
+      throw new HttpsError('invalid-argument', 'Volvé a abrir el listado de proveedores.');
     const words = normalized.split(' ');
-    return (await loadCatalog()).filter(candidate => words.every(word => candidate.normalized.includes(word)))
-      .slice(0, 20).map(({ id, name }) => ({ id, name }));
+    const matches = (await loadCatalog()).filter(candidate => words.every(word => candidate.normalized.includes(word)));
+    const start = browse ? offset : 0;
+    const providers = matches.slice(start, start + (browse ? 40 : 20)).map(({ id, name }) => ({ id, name }));
+    return browse ? { providers, total: matches.length } : { providers };
   };
 }
 
-module.exports = { checkPickerExpense, checkUnlinkedExpense, createScopedProviderPicker, providerName };
+module.exports = { canBrowseExpenseProviders, checkPickerExpense, checkUnlinkedExpense, createScopedProviderPicker, providerName };
