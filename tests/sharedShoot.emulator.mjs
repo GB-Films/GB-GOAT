@@ -362,6 +362,57 @@ try {
   await call('admin',await change('admin',triOpt,'all',trio[0]));
   assert.equal((await peer.get()).data().cents,33);
   assert.equal((await project(trio[0]).collection('areaExpenses').doc(tri.itemId).get()).data().shootShare.cents,34);
+  // Only the chosen destinations inherit the name, never the budget or a second payable.
+  const cast = { ...add, projectId:b, subcategory:'Elenco', description:'Actuación', operationId:'cast', amountCents:10000 };
+  const castOptions = { ...options, projectId:b, subcategory:'Elenco' };
+  const destinationProject = async () => (await project(a).get()).data();
+  await project(b).update({areaExpenseSubcategories:{[area]:['Equipo','Elenco','Extras']},
+    areaExpenseSubcategoryBudgets:{[area+'||Elenco']:{budget:12000}}});
+  await project(a).update({areaExpenseSubcategories:{[area]:['Equipo'], Arte:['Diseño']}});
+  const beforeCast = await destinationProject();
+  assert.equal((await call('editor',castOptions)).all,true);
+  await call('editor',{...cast,destination:b,operationId:'cast-local',description:'Sólo local'});
+  await assert.rejects(call('editor',{...cast,subcategory:'Inventada'}),/subcategoría/);
+  for (const restriction of [
+    {excludedSubcategories:[area+'||Elenco']}, {excludedSubcategories:[area+'||ELENCO']},
+    {allowedCategories:[],allowedSubcategories:[area+'||Elenco']}, {canEditBudgetAreas:false},
+  ]) {
+    await member(a,'editor').set({...access,...restriction});
+    assert.equal((await call('editor',castOptions)).all,false);
+    await denied(call('editor',cast));
+  }
+  await member(a,'editor').set(access);
+  assert.deepEqual(await destinationProject(),beforeCast);
+  await project(a).update({areaExpenseSubcategories:{[area]:['ELENCO']}});
+  await denied(call('editor',cast));
+  await project(a).update({areaExpenseSubcategories:beforeCast.areaExpenseSubcategories});
+  const localCount = (await project(a).collection('areaExpenses').get()).size;
+  const [castCreated, castRepeated] = await Promise.all([call('editor',cast),call('editor',cast)]);
+  assert.equal(castCreated.itemId,castRepeated.itemId);
+  const afterCast = await destinationProject();
+  assert.deepEqual(afterCast.areaExpenseSubcategories,{[area]:['Equipo','Elenco'], Arte:['Diseño']});
+  assert.deepEqual(afterCast.areaExpenseSubcategoryBudgets,beforeCast.areaExpenseSubcategoryBudgets);
+  assert.equal(afterCast.budgetRevision,(beforeCast.budgetRevision || 0)+1);
+  assert.equal((await project(a).collection('areaExpenses').get()).size,localCount);
+  const castCost = (await project(a).collection('shootCosts').doc(castCreated.itemId).get()).data();
+  assert.equal(castCost.cents,5000);
+  assert.equal(castCost.subcategory,'Elenco');
+  const log = await project(a).collection('activityLog').where('itemId','==',castCreated.itemId).get();
+  assert.equal(log.size,1);
+  assert.equal(log.docs[0].data().subcategoryCreated,true);
+  const existingCast = {...castOptions,itemId:castCreated.itemId};
+  await call('editor',await change('editor',existingCast,b,'all'));
+  await project(a).update({areaExpenseSubcategories:beforeCast.areaExpenseSubcategories});
+  const restore = await change('editor',existingCast,'all',b);
+  await member(a,'editor').update({excludedSubcategories:[area+'||Elenco']});
+  await denied(call('editor',restore));
+  assert.deepEqual((await destinationProject()).areaExpenseSubcategories,beforeCast.areaExpenseSubcategories);
+  await member(a,'editor').set(access);
+  await call('editor',restore);
+  assert.deepEqual((await destinationProject()).areaExpenseSubcategories,afterCast.areaExpenseSubcategories);
+  await call('editor',{...cast,subcategory:'Extras',destination:a,operationId:'extras',description:'Extras'});
+  assert.deepEqual((await destinationProject()).areaExpenseSubcategories[area],['Equipo','Elenco','Extras']);
+  console.log('OK: shared subcategory creation, access, isolation, retries and audit');
   console.log('OK: V3 legacy + existing + new, paid, payer, authorization, files, roles, losing destination, closed, conflicts, retries and audit');
   console.log('OK: V2 executive costs, summary, permissions, existing budget and paid area, stale preview, new budget and correction');
   console.log('OK: pilot', a, b, 'permissions, split, retry, correction, rules, invoice, payment, cash, portal, dashboard, result, solo');

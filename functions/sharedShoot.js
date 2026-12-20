@@ -2,6 +2,7 @@
 const { HttpsError } = require('firebase-functions/v2/https');
 const { FieldValue } = require('firebase-admin/firestore');
 const { createHash } = require('node:crypto');
+const { groupNames } = require('./areaStructureChange');
 const { projectFinanceAccess } = require('./projectFinanceAccess');
 const { canReadTab, canReadExpense, canEditAreaExpense, deny } = require('./projectReadScope');
 
@@ -77,9 +78,33 @@ function allocationKey(ids, targets, row, description, cents, collectionName) {
     ...(collectionName === 'budgetItems' ? [collectionName] : [])]);
 }
 
+// Only the name travels with a cost. Keep the destination's order, budgets and permissions.
+function canCreateGroup(scope, { area, subcategory }) {
+  const { project, collaborator } = scope;
+  if (!scope.admin && (!Array.isArray(collaborator?.allowedCategories) || !collaborator.allowedCategories.includes(area))) return false;
+  if (!normalize(subcategory) || ['Sin subcategoria', '__proto__', 'constructor', 'prototype'].includes(subcategory)) return false;
+  const groups = project.areaExpenseSubcategories;
+  if (groups != null && (typeof groups !== 'object' || Array.isArray(groups))) return false;
+  const names = groups?.[area];
+  if (names != null && !Array.isArray(names)) return false;
+  // A spelling variant must not create a second group or bypass an exclusion.
+  const conflicts = name => name !== subcategory && normalize(name) === normalize(subcategory);
+  return !groupNames(project, [], area).some(conflicts)
+    && (scope.admin || !(collaborator.excludedSubcategories || []).some(key =>
+      typeof key === 'string' && key.startsWith(area + '||') && conflicts(key.slice(area.length + 2))));
+}
+
+function createGroupPatch(project, { area, subcategory }, now) {
+  const groups = project.areaExpenseSubcategories || {};
+  return {
+    areaExpenseSubcategories: { ...groups, [area]: [...(groups[area] || []), subcategory] },
+    budgetRevision: FieldValue.increment(1), updatedAt: now,
+  };
+}
+
 // Reconstruct the allocation from the actual peer documents, never from a client-supplied list.
 // Only the private request records the full breakdown. Local logs must not disclose peer identities.
-async function changeDistribution({ db, tx, actor, input, ids, choices, scopes, row, ref, original, version, collectionName, now }) {
+async function changeDistribution({ db, tx, actor, input, ids, choices, missingGroups, scopes, row, ref, original, version, collectionName, now }) {
   const source = input.projectId;
   const budget = collectionName === 'budgetItems';
   const share = original.shootShare;
@@ -160,7 +185,9 @@ async function changeDistribution({ db, tx, actor, input, ids, choices, scopes, 
   for (const id of affected) {
     const project = root(db, id);
     const local = after.get(id) || 0;
+    const createGroup = local > 0 && missingGroups.has(id);
     tx.update(project, { shootRevision: FieldValue.increment(1),
+      ...(createGroup ? createGroupPatch(scopes.get(id).project, row, now) : {}),
       ...(budget ? { budgetRevision: FieldValue.increment(1) } : {}),
       [marker]: release.has(id) ? FieldValue.arrayRemove(row.area) : FieldValue.arrayUnion(row.area) });
     if (id !== source) {
@@ -170,6 +197,7 @@ async function changeDistribution({ db, tx, actor, input, ids, choices, scopes, 
       else tx.delete(peer);
     }
     tx.create(project.collection('activityLog').doc(), { collectionName, action: 'shoot_cost_redistributed',
+      ...(createGroup ? { subcategoryCreated: true } : {}),
       createdBy: actor.uid, createdAt: now, itemId: ref.id, previousAmount: (before.get(id) || 0) / 100,
       amount: local / 100, area: row.area, subcategory: row.subcategory });
   }
@@ -250,10 +278,14 @@ async function sharedShoot(db, actor, input) {
       const matches = await tx.get(root(db, projectId).collection('areaExpenses').where('area', '==', row.area).where('subcategory', '==', row.subcategory).limit(1));
       if (matches.empty) fail('La subcategoría cambió. Actualizá el proyecto.');
     }
+    const missingGroups = new Set();
     const choices = ids.filter(id => {
       const scope = scopes.get(id);
-      return canUse(scope, row) && compatible(own.project, scope.project)
-        && (id === projectId || !row.subcategory || scope.project.areaExpenseSubcategories?.[row.area]?.includes(row.subcategory));
+      if (!canUse(scope, row) || !compatible(own.project, scope.project)) return false;
+      if (id === projectId || !row.subcategory || scope.project.areaExpenseSubcategories?.[row.area]?.includes(row.subcategory)) return true;
+      if (!canCreateGroup(scope, row)) return false;
+      missingGroups.add(id);
+      return true;
     });
     const all = choices.length === ids.length;
     const correcting = action === 'correctShootExpense';
@@ -275,7 +307,7 @@ async function sharedShoot(db, actor, input) {
         || original.currency && original.currency !== 'ARS') fail('Sólo se pueden distribuir gastos reales en pesos.');
       version = digest([projectId, collectionName, ref.id, snapshot.updateTime.seconds, snapshot.updateTime.nanoseconds]);
     }
-    if (modifying) return changeDistribution({ db, tx, actor, input, ids, choices, scopes, row, ref, original, version, collectionName, now });
+    if (modifying) return changeDistribution({ db, tx, actor, input, ids, choices, missingGroups, scopes, row, ref, original, version, collectionName, now });
     if (action === 'shootOptions') {
       if (original?.shootShare) fail('La fila ya fue distribuida. Actualizá la vista.');
       return { all, projects: choices.map(id => label(id, scopes.get(id).project)),
@@ -357,7 +389,9 @@ async function sharedShoot(db, actor, input) {
     for (const id of participants) {
       const project = root(db, id);
       const projectCents = split.get(id);
-      if (shared || budget) tx.update(project, {
+      const createGroup = missingGroups.has(id);
+      if (shared || budget || createGroup) tx.update(project, {
+        ...(createGroup ? createGroupPatch(scopes.get(id).project, row, now) : {}),
         ...(budget ? { budgetRevision: FieldValue.increment(1) } : {}),
         ...(shared ? { shootRevision: FieldValue.increment(1),
           [budget ? 'shootBudgetAreas' : 'shootAreas']: FieldValue.arrayUnion(row.area) } : {}),
@@ -369,6 +403,7 @@ async function sharedShoot(db, actor, input) {
         else tx.create(peer, allocation);
       }
       tx.create(project.collection('activityLog').doc(), {
+        ...(createGroup ? { subcategoryCreated: true } : {}),
         ...(correcting ? { previousAmount: portions(ids, input.previousCents).get(id) / 100 } : {}),
         collectionName, action: distributing ? 'shoot_existing_distributed' : correcting ? 'shoot_amount_corrected' : shared ? 'shoot_cost_allocated' : 'shoot_individual_expense', createdBy: actor.uid,
         createdAt: now, itemId: ref.id, amount: projectCents / 100, area: row.area, subcategory: row.subcategory,
