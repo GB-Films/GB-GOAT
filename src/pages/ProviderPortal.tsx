@@ -13,6 +13,7 @@ import { ProviderInvoiceUpload } from "../components/ProviderInvoiceUpload";
 import PortalSignDialog from "../components/PortalSignDialog";
 import { ThirdPartyAuthorizationForm } from "../components/ThirdPartyAuthorizationForm";
 import { CompanyRepresentationForm } from "../components/CompanyRepresentationForm";
+import { portalPermissions } from '../lib/thirdPartyPermissions';
 import { thirdPartyFormDefaults } from '../lib/thirdPartyDefaults';
 import { ProviderProfileForm } from '../components/ProviderProfileForm';
 import { ProviderConfirmationNotice } from '../components/ProviderConfirmationNotice';
@@ -86,13 +87,7 @@ export default function ProviderPortal() {
   const selectedProviderRef = useRef(providerId);
   const selected = members.find((m) => m.providerId === providerId);
   const pendingCount = pendingPortalSignatureCount(docs);
-  const revocableAuthorizations = (view?.declarations || []).filter((d: any) => d.kind === 'third_party'
-    && d.signedAt && d.thirdPartyCurrent !== false && (d.status === 'pending_review' || d.status === 'active' && (d.effectiveWorkKeys?.length ?? 1) > 0)).map((d: any) => {
-    const works: { projectName?: string; description?: string }[] = Array.isArray(d.content?.workDetails) ? d.content.workDetails.filter((work: { key: string }) => !d.effectiveWorkKeys || d.effectiveWorkKeys.includes(work.key)) : [];
-    const scope = works.length === 1 ? [works[0]?.projectName, works[0]?.description].filter(Boolean).join(' · ')
-      : [...new Set(works.map(w => w?.projectName).filter(Boolean))].slice(0, 3).join(', ');
-    return { id: d.id, name: d.content?.party?.name || 'Tercero autorizado', workCount: d.effectiveWorkKeys?.length ?? (Array.isArray(d.content?.workKeys) ? d.content.workKeys.length : 0), scope };
-  });
+  const revocableAuthorizations = portalPermissions(view?.declarations || [], view?.works || []);
   const intakePrefilled = useRef("");
   useEffect(() => {
     const key = `${user?.uid}/${providerId}`;
@@ -247,7 +242,7 @@ export default function ProviderPortal() {
   function revokeThirdParty(id: string) {
     const declaration = view?.declarations?.find((entry: any) => entry.id === id);
     const name = declaration?.content?.party?.name || 'el tercero';
-    const scope = revocableAuthorizations.find((entry: any) => entry.id === id)?.scope;
+    const scope = revocableAuthorizations.find(entry => entry.id === id)?.works.map(w => [w.project, w.description].join(' · ')).join('\n');
     if (!confirm(`¿Revocar la autorización de ${name}?${scope ? `\n${scope}` : ''}\n\nLos pagos y comprobantes ya registrados se conservan.`)) return;
     void run(async () => {
       await portalRequest({ action: 'revokeThirdParty', providerId, declarationId: id });
@@ -363,7 +358,7 @@ export default function ProviderPortal() {
         <section className="space-y-3">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <h2 className="self-center text-lg font-semibold">Tus trabajos</h2>
-            {view?.provider.type === 'persona' && <button type="button" className="portal-button" onClick={reviewThirdParty}>Autorizar a un tercero <ArrowRight className="size-4" aria-hidden="true" /></button>}
+            {view?.provider.type === 'persona' && <button type="button" className="portal-button" onClick={reviewThirdParty}>Permisos a terceros <ArrowRight className="size-4" aria-hidden="true" /></button>}
           </div>
           <ProviderWorkList key={providerId} works={view?.works || []} emptyMessage={providerWorkEmptyMessage(hasLoaded, selected, !!view)} />
         </section>
@@ -375,7 +370,7 @@ export default function ProviderPortal() {
               <h2 className="text-lg font-semibold">Tus facturas</h2>
               {view?.provider.type === 'persona' && <p className="mt-1 text-sm text-slate-600">Podés subir una factura de un tercero antes o después de autorizarlo.</p>}
             </div>
-            {view?.provider.type === 'persona' && <button type="button" className="portal-button" onClick={reviewThirdParty}>Autorizar a un tercero <ArrowRight className="size-4" aria-hidden="true" /></button>}
+            {view?.provider.type === 'persona' && <button type="button" className="portal-button" onClick={reviewThirdParty}>Permisos a terceros <ArrowRight className="size-4" aria-hidden="true" /></button>}
           </div>
           {invoiceNotice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{invoiceNotice}</p>}
           {!view && <p className={box + ' text-sm text-slate-500'}>{!hasLoaded ? 'Cargando tus facturas…' : 'Tus facturas aparecerán al habilitar la ficha de proveedor.'}</p>}
@@ -497,6 +492,7 @@ export default function ProviderPortal() {
           {view.provider.type === 'empresa' && <details className="portal-details portal-panel" key={`company/${providerId}`}><summary>Tu representación de la empresa</summary><div className="mt-4"><CompanyRepresentationForm providerId={providerId} email={user?.email || ''} busy={busy} onPrepare={input => prepare('prepareRepresentation', input)} /></div></details>}
           {view.provider.type === 'persona' && <details key={`third-party/${providerId}`} id="provider-third-party" className="portal-details portal-panel scroll-mt-3"><summary className="font-bold">Quién factura y cobra por mí</summary><div className="mt-4"><ThirdPartyAuthorizationForm embedded works={view.works} party={party} onChange={setParty} busy={busy}
             choices={view.thirdPartyChoices} authorizations={revocableAuthorizations}
+            onDocuments={() => { setTab('Documentos'); openPortalSection('provider-documents-third-party'); }}
             onRevoke={revokeThirdParty} revocationNotice={thirdPartyNotice}
             onSave={async input => { await portalRequest({ action: 'saveThirdPartyDetails', providerId, ...input }); await load(); }}
             onPrepare={input => prepare('prepareThirdParty', input)} /></div></details>}

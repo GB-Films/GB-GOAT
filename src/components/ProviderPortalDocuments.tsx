@@ -1,4 +1,5 @@
 import { CheckCircle2, ChevronRight, Clock3, Download, FileText, FolderOpen, PenLine, RefreshCw } from 'lucide-react';
+import { isCurrentPermission, maskedAccount, permissionWorks } from '../lib/thirdPartyPermissions';
 import { ProviderDeclarationCard } from './ProviderDeclarationCard';
 import { declarationDocument, declarationPresentation, portalDeclarationCompletionInput, type DeclarationDocument } from '../lib/providerDeclarationUi';
 import { groupPortalDocumentsByProject, needsPortalSignature, portalDocumentCategory } from '../lib/providerPortalUi';
@@ -14,8 +15,10 @@ export function ProviderPortalDocuments({ documents, declarations, providerId, p
   const standalone = documents.filter(doc => !declarations.some(d => declarationDocument(d, [doc], providerId)));
   const declarationCards = declarations.map(d => ({ d, doc: declarationDocument(d, documents, providerId) }));
   const activeDeclarations = declarationCards.filter(({ d, doc }) => !(provider && outdatedProfileDeclaration(d, provider)) && (declarationPresentation(d, providerType, doc).action || d.applicationIssue));
-  const currentThirdParty = declarationCards.filter(({ d }) => d.kind === 'third_party' && (d.effectiveWorkKeys?.length ?? (d.status === 'active' && d.thirdPartyCurrent !== false ? 1 : 0)) > 0);
-  const history = declarationCards.filter(item => !activeDeclarations.includes(item) && !currentThirdParty.includes(item));
+  const currentThirdParty = declarationCards.filter(({ d }) => isCurrentPermission(d));
+  const awaiting = declarationCards.filter(item => item.d.kind === 'third_party' && !activeDeclarations.includes(item)
+    && ['pending_review', 'pending_signature', 'preparing'].includes(item.d.status));
+  const history = declarationCards.filter(item => !activeDeclarations.includes(item) && !currentThirdParty.includes(item) && !awaiting.includes(item));
   const card = (doc: any) => {
     const pending = needsPortalSignature(doc);
     return <article key={doc.id} className={`portal-panel space-y-2 sm:space-y-3 ${pending ? 'border-amber-200' : ''}`}>
@@ -49,14 +52,12 @@ export function ProviderPortalDocuments({ documents, declarations, providerId, p
     </dl>}
     {d.kind === 'third_party' && <div className="space-y-2 break-words text-sm text-slate-600">
       <p><strong className="text-slate-900">{d.content.party.name}</strong> · CUIT {d.content.party.cuit}</p>
-      <p>Cuenta para estos trabajos <strong className="text-slate-900">{d.content.party.cbu || d.content.party.alias}</strong></p>
-      {d.status === 'active' && <p>{d.content.validity === 'until_revoked' ? 'Vigente hasta que lo revoques' : `Fecha de vencimiento ${d.content.expiresOn}`}</p>}
-      {!!d.content.workDetails?.length && <details className="portal-details rounded-lg bg-slate-50 px-2.5 py-1.5">
-        <summary>{d.content.workDetails.length} {d.content.workDetails.length === 1 ? 'trabajo incluido' : 'trabajos incluidos'}</summary>
-        <ul className="space-y-1 py-1 pl-3">{d.content.workDetails.filter((work: { key: string }) => !d.effectiveWorkKeys?.length || d.effectiveWorkKeys.includes(work.key)).map((work: { key: string; projectName?: string; description?: string }) =>
-          <li key={work.key}><strong>{work.projectName || 'Proyecto sin nombre'}</strong> · {work.description || 'Trabajo sin descripción'}</li>)}</ul>
-      </details>}
-      {d.thirdPartyCurrent !== false && (d.status === 'pending_review' || d.status === 'active' && (d.effectiveWorkKeys?.length ?? 1) > 0) && <button disabled={busy} className="portal-button" onClick={() => onRevoke(d.id)}>Revocar permiso</button>}
+      <p>Cuenta para estos trabajos <strong className="text-slate-900">{maskedAccount(d.content.party)}</strong></p>
+      {isCurrentPermission(d) && <p>{d.content.validity === 'until_revoked' ? 'Vigente hasta que lo revoques' : `Fecha de vencimiento ${d.content.expiresOn}`}</p>}
+      {permissionWorks(d).length > 0 && <ul className="divide-y divide-slate-100 rounded-lg bg-slate-50 px-3">
+        {permissionWorks(d).map(w => <li key={w.key} className="py-1.5"><strong>{w.project}</strong> · {w.description}</li>)}
+      </ul>}
+      {(isCurrentPermission(d) || d.status === 'pending_review') && <button disabled={busy} className="portal-button" onClick={() => onRevoke(d.id)}>Revocar permiso</button>}
     </div>}
   </ProviderDeclarationCard>;
   const projects = (items: any[]) => groupPortalDocumentsByProject(items).map(group => <details key={group.key} aria-label={group.name} open={group.documents.some(needsPortalSignature) || undefined} className="group rounded-xl border border-slate-200 bg-slate-50/70 p-2 sm:rounded-2xl sm:p-4">
@@ -82,9 +83,10 @@ export function ProviderPortalDocuments({ documents, declarations, providerId, p
       return <details key={category.key} id={`provider-documents-${category.key}`} aria-label={category.title} open={attention > 0 || undefined} className="portal-details portal-panel scroll-mt-3">
         <summary className="flex flex-wrap items-center gap-2"><span className="flex-1 font-semibold">{category.title}</span><span className="portal-status">{total}</span>{attention > 0 && <span className="portal-status portal-status-pending">{attention} {attention === 1 ? 'pendiente' : 'pendientes'}</span>}</summary>
         <div className="mt-4 space-y-4">
-          {category.key === 'third-party' && onEditThirdParties && <button type="button" className="portal-button" onClick={onEditThirdParties}>Autorizar a un tercero</button>}
+          {category.key === 'third-party' && onEditThirdParties && <button type="button" className="portal-button" onClick={onEditThirdParties}>Gestionar permisos</button>}
           {!!attention && <section className="space-y-3" aria-label="Documentos pendientes"><h3 className="text-sm font-semibold text-amber-900">Necesitan tu atención</h3>{projects(needs)}{active.map(declarationCard)}</section>}
           {!!done.length && <div className="space-y-3">{projects(done)}</div>}
+          {category.key === 'third-party' && !!awaiting.length && <section className="space-y-2"><h3 className="text-sm font-semibold text-amber-900">Permisos pendientes</h3>{awaiting.map(declarationCard)}</section>}
           {!!current.length && <section className="space-y-2"><h3 className="text-sm font-semibold text-slate-800">Permisos vigentes</h3>{current.map(declarationCard)}</section>}
           {!!old.length && <details className="portal-details"><summary>{category.key === 'third-party' ? 'Permisos anteriores' : 'Historial de declaraciones'} <span className="ml-2 text-slate-400">{old.length}</span></summary><div className="mt-3 space-y-3">{old.map(declarationCard)}</div></details>}
           {!total && <p className="text-sm text-slate-500">Todavía no hay {category.title.toLowerCase()}.</p>}

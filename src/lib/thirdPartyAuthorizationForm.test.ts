@@ -21,15 +21,8 @@ test('la solicitud del tercero muestra emisor, CUIT y cuenta, sin requerir docum
   const html = renderToStaticMarkup(createElement(ThirdPartyAuthorizationForm, {
     works, party: thirdPartyFormDefaults(null), onChange: () => {}, onPrepare: async () => {}, busy: false,
   }));
-  assert.equal((html.match(/type="text"/g) || []).length, 4);
-  assert.match(html, /Alias \(opcional\)<\/span><input type="text"/);
-  assert(!/type="file"|type="date"|Vigente hasta|constancia|Relación con|Actividad|Motivo|Correo del tercero/.test(html));
-  assert(html.includes('Tu cuenta propia se conserva en Mis datos'));
-  assert(html.includes('cuenta debe corresponder al titular de la factura'));
-  assert(html.includes('bajo mi responsabilidad'));
-  assert(html.includes('La firma aplica el permiso sin revisión administrativa'));
-  assert.match(html, /Para sumar otros trabajos del mismo proyecto o de otro, creá un nuevo permiso/);
-  assert.match(html, /disabled=""[^>]*>Revisar y firmar/);
+  assert(!html.includes('<form') && !html.includes('Revisar y firmar'));
+  assert.match(html, /Nueva autorización/);
 });
 
 test('reutiliza datos guardados y firmados y envía únicamente los trabajos elegidos tras confirmar', async () => {
@@ -43,11 +36,19 @@ test('reutiliza datos guardados y firmados y envía únicamente los trabajos ele
   function Example() {
     const [party, setParty] = useState(() => thirdPartyFormDefaults({ thirdPartyChoices: choices }));
     return createElement(ThirdPartyAuthorizationForm, { choices, works, party, onChange: setParty, busy: false,
-      authorizations: [{ id: 'signed', name: 'Persona autorizada', workCount: 1, scope: 'Rodaje anterior · Sonido' }],
+      authorizations: [{ id: 'signed', party: choices[0].party, status: 'active', issue: undefined, works: [{ key: 'old', project: 'Rodaje anterior', description: 'Sonido', locked: false }] }],
       onRevoke: () => {}, onPrepare: async input => { prepared.push(input); }, onSave: async input => { saved.push(input); } });
   }
   try {
     await act(async () => root.render(createElement(Example)));
+    assert.match(container.textContent!, /Revocar permiso/);
+    assert.match(container.textContent!, /No tenés que volver a firmar/);
+    assert(!container.textContent!.includes('cuenta.firmada'));
+    await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === 'Nueva autorización')!.click());
+    assert.equal(container.querySelectorAll('input[type=text]').length, 4);
+    assert(!container.querySelector('input[type=file], input[type=date]'));
+    assert.match(container.textContent!, /Tu cuenta propia se conserva en Mis datos/);
+    assert.match(container.textContent!, /bajo mi responsabilidad/);
     const select = container.querySelector('select')!;
     const [name, cuit, cbu, alias] = [...container.querySelectorAll<HTMLInputElement>('input[type=text]')];
     const [project, first, second, other, consent] = [...container.querySelectorAll<HTMLInputElement>('input[type=checkbox]')];
@@ -58,9 +59,8 @@ test('reutiliza datos guardados y firmados y envía únicamente los trabajos ele
       select.value = value;
       await act(async () => select.dispatchEvent(new dom.window.Event('change', { bubbles: true })));
     };
-    assert.match(select.options[1].text, /Usado en un permiso firmado/);
-    assert.match(select.options[2].text, /Datos cargados/);
-    assert.match(container.textContent!, /Revocar permiso/);
+    assert.match(container.textContent!, /Usado en un permiso firmado/);
+    assert.match(select.options[2].text, /•••• /);
     assert.deepEqual([cbu.value, alias.value], ['', 'cuenta.firmada']);
     assert(submit.disabled && !first.checked && !second.checked && !other.checked);
     container.querySelector('summary')!.click();

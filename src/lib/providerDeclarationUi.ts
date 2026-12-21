@@ -29,7 +29,7 @@ export function declarationPresentation(d: PortalDeclaration, providerType: stri
     pending_signature: 'Falta tu firma', preparing: 'Documento en preparación', pending_review: profile || thirdParty ? 'Firma guardada · falta aplicar' : 'Firmada · pendiente de revisión',
     applied: 'Aplicada', active: 'Vigente', revoked: 'Revocada', rejected: 'Rechazada',
   };
-  const scopeStatus = thirdParty && d.status === 'active' && d.effectiveWorkKeys
+  const scopeStatus = thirdParty && d.status === 'active' && !expiredPermission && d.effectiveWorkKeys
     ? d.effectiveWorkKeys.length === 0 ? d.supersededWorkKeys?.length ? 'Reemplazada' : 'Sin vigencia'
       : d.supersededWorkKeys?.length ? 'Vigente para algunos trabajos' : undefined
     : undefined;
@@ -44,6 +44,7 @@ export function declarationPresentation(d: PortalDeclaration, providerType: stri
       : profile ? 'Al firmar declarás que los datos son verídicos y autorizás su aplicación automática, sin revisión administrativa posterior.'
       : declaredCompany ? 'Declarás bajo tu responsabilidad que tenés facultades para representar a la empresa y firmar en su nombre. Al completar tu firma se habilita la representación; adjuntar el poder es opcional.'
       : d.kind === 'representation' ? 'Presentación del circuito anterior de representación empresarial. Podés completar la nueva declaración desde Mis datos; el poder es opcional y no requiere esperar una revisión.'
+      : thirdParty && d.status === 'pending_review' ? d.applicationIssue || 'Tu firma está guardada. El permiso todavía no se aplicó.'
       : scopeStatus === 'Reemplazada' ? 'Una firma posterior reemplazó esta autorización. El PDF firmado queda como constancia.'
       : scopeStatus === 'Sin vigencia' ? 'El PDF firmado se conserva en el historial.'
       : scopeStatus === 'Vigente para algunos trabajos' ? 'Una firma posterior reemplazó esta autorización en parte de los trabajos.'
