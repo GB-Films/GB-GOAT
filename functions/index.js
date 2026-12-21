@@ -115,6 +115,11 @@ const checkExpenseInvoice = require('./expenseInvoiceCheck').createExpenseInvoic
   timestamp: () => admin.firestore.FieldValue.serverTimestamp(),
   ...invoiceStorage,
 });
+exports.reviewDeclarationInvoices = onDocumentWritten({
+  document: 'providerPortalDeclarations/{declarationId}', database: '(default)',
+  timeoutSeconds: 540, memory: '1GiB', concurrency: 1, maxInstances: 2, retry: true,
+}, require('./declarationInvoiceReview').createDeclarationInvoiceReview(db, checkExpenseInvoice));
+
 function reviewExpenseInvoices(collectionName) {
   return onDocumentWritten({
     document: 'projects/{projectId}/' + collectionName + '/{itemId}', database: '(default)',
