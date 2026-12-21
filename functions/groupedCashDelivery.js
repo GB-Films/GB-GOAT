@@ -1,3 +1,4 @@
+const { holderIntent, verifyHolderCash } = require('./directHolderCash');
 const { HttpsError } = require('firebase-functions/v2/https');
 const { id, email, text, hash, list } = require('./providerPortalModel');
 const { projectFinanceAccess } = require('./projectFinanceAccess');
@@ -21,7 +22,7 @@ const cashMovementPath = delivery => `projects/${delivery.sourceProjectId}/cashM
 const activeCashReceiptId = deliveryId => `cash_receipt_${deliveryId}`;
 const deliveryReceiptId = delivery => delivery.receiptId || activeCashReceiptId(delivery.id);
 
-function normalizeDelivery(input) {
+function normalizeDelivery(input, now) {
   const { cashParts, cashDate } = require('./providerCashReceipts');
   const deliveryId = id(input.deliveryId);
   if (!/^[a-f0-9-]{36}$/i.test(deliveryId)) fail('Volvé a abrir la entrega e intentá de nuevo.');
@@ -42,7 +43,7 @@ function normalizeDelivery(input) {
   });
   if (new Set(apps.map(app => `${rowPath(app)}/${app.kind}/${app.paymentId}`)).size !== apps.length) fail('Hay una aplicación repetida.');
   if (apps.reduce((sum, app) => sum + app.amountCents, 0) !== amountCents) fail('Las aplicaciones deben sumar el equivalente en pesos del efectivo entregado.');
-  return { id: deliveryId, providerId, sourceProjectId, cashAccount: account, date, amountCents, parts, applications: apps,
+  return { ...holderIntent(input, apps, parts, date, now), id: deliveryId, providerId, sourceProjectId, cashAccount: account, date, amountCents, parts, applications: apps,
     detail: text(input.detail, 500) };
 }
 
@@ -68,7 +69,7 @@ function canApply(access, app, row) {
 
 }
 
-function createGroupedCashDelivery({ db, timestamp }) {
+function createGroupedCashDelivery({ db, timestamp, clock = () => new Date() }) {
   const deliveries = db.collection('providerCashDeliveries');
   async function load(actor, deliveryId) {
     const snap = await deliveries.doc(id(deliveryId)).get();
@@ -112,7 +113,7 @@ function createGroupedCashDelivery({ db, timestamp }) {
       return { deliveries: records.map((record, index) => view(record, receipts[index].data())).sort((a, b) => b.date.localeCompare(a.date)) };
     },
     async register(actor, input) {
-      const delivery = normalizeDelivery(input), ref = deliveries.doc(delivery.id);
+      const delivery = normalizeDelivery(input, clock()), ref = deliveries.doc(delivery.id);
       const fingerprint = hash({ actor, delivery });
       return db.runTransaction(async tx => {
         const projects = [...new Set([delivery.sourceProjectId, ...delivery.applications.map(app => app.projectId)])];
@@ -120,6 +121,7 @@ function createGroupedCashDelivery({ db, timestamp }) {
           [projectId, await projectFinanceAccess({ db, transaction: tx, actor, projectId })])));
         const origin = access.get(delivery.sourceProjectId);
         ownedProjectCash(origin, actor, delivery.cashAccount);
+        if (delivery.holderCash && !origin.globalAdmin) deny();
         const prior = (await tx.get(ref)).data();
         if (prior) {
           if (prior.fingerprint !== fingerprint) fail('Ese intento ya corresponde a otra entrega. Volvé a abrir el formulario.');
@@ -140,17 +142,18 @@ function createGroupedCashDelivery({ db, timestamp }) {
         const boxLabel = delivery.cashAccount === 'general' ? 'Caja General' : `Caja del proyecto · ${ownerName}`;
         const paths = [...new Set(delivery.applications.map(rowPath))];
         const rows = new Map(await Promise.all(paths.map(async path => [path, (await tx.get(db.doc(path))).data()])));
+        const recipient = delivery.holderCash ? { ...await verifyHolderCash(db, tx, delivery, provider, rows.get(paths[0]), clock()), recipientName: providerName } : {};
         const histories = new Map(paths.map(path => [path, [...list(rows.get(path)?.paymentHistory)]]));
         const applications = delivery.applications.map((app, index) => {
           const path = rowPath(app), row = rows.get(path), acl = access.get(app.projectId);
           canApply(acl, app, row);
           const history = histories.get(path), applicationId = entryId(delivery.id, index);
           const amount = app.amountCents / 100;
-          const proof = { id: applicationId, amount, date: delivery.date, detail: delivery.detail, cashDeliveryId: delivery.id,
+          const proof = { ...recipient, id: applicationId, amount, date: delivery.date, detail: delivery.detail, cashDeliveryId: delivery.id,
             createdBy: actor.uid, createdByEmail: actor.email, createdByName: ownerName };
           let balance;
           if (app.kind === 'payment') {
-            if (row.providerId !== delivery.providerId || row.thirdPartyPayoutRequired) fail('El destinatario de un pago directo cambió o requiere autorización de un tercero.');
+            if (row.providerId !== delivery.providerId || (row.thirdPartyPayoutRequired && !delivery.holderCash)) fail('El destinatario de un pago directo cambió o requiere autorización de un tercero.');
             balance = centAmount(row.total) - totalPaid(history);
             history.push({ ...proof, method: 'caja_efectivo', type: app.amountCents >= balance ? 'total' : 'partial',
               cashAccount: delivery.cashAccount, cashBoxLabel: boxLabel, paidByEmail: actor.email, paidByName: ownerName });
@@ -173,18 +176,18 @@ function createGroupedCashDelivery({ db, timestamp }) {
             paymentLocked: true, paymentAuthorIds: authorIds, lastFinancialAuditId: delivery.id, updatedAt: now });
         }
         const kind = applications.every(app => app.kind === applications[0].kind) ? applications[0].kind : 'mixed';
-        const record = { ...delivery, kind, applications, fingerprint, providerName, boxLabel, deliveredBy: ownerName,
+        const record = { ...delivery, ...recipient, kind, applications, fingerprint, providerName, boxLabel, deliveredBy: ownerName,
           sourceProjectName: text(origin.project.name) || delivery.sourceProjectId, requestedBy: actor, status: 'recorded', createdAt: now };
         tx.create(ref, record);
-        tx.create(db.doc(cashMovementPath(record)), { type: kind === 'reimbursement' ? 'reintegro' : 'pago',
+        tx.create(db.doc(cashMovementPath(record)), { ...recipient, type: kind === 'reimbursement' ? 'reintegro' : 'pago',
           cashAccount: record.cashAccount, amount: record.amountCents / 100, date: record.date, sharedRecordId: record.id, cashDeliveryId: record.id,
           providerId: record.providerId, providerName, thirdPartyPayerName: providerName, description: `Efectivo entregado · ${providerName}`,
-          notes: [record.detail, `Entrega ${record.id}`].filter(Boolean).join(' · '), fromUserEmail: actor.email, fromUserName: ownerName, createdBy: actor.uid, createdByEmail: actor.email,
+          notes: [record.ctMovementId, record.detail, `Entrega ${record.id}`].filter(Boolean).join(' · '), fromUserEmail: actor.email, fromUserName: ownerName, createdBy: actor.uid, createdByEmail: actor.email,
           createdByName: ownerName, createdAt: now, updatedAt: now });
         tx.update(db.doc(`projects/${delivery.sourceProjectId}`), { cashSubdeliveryRevision: (Number(origin.project.cashSubdeliveryRevision) || 0) + 1 });
         for (const projectId of projects) {
           const projectApps = applications.filter(app => app.projectId === projectId);
-          tx.create(db.doc(`projects/${projectId}/activityLog/${record.id}`), { action: 'cash_delivery_recorded', cashDeliveryId: record.id,
+          tx.create(db.doc(`projects/${projectId}/activityLog/${record.id}`), { ...recipient, action: 'cash_delivery_recorded', cashDeliveryId: record.id,
             sourceProjectId: record.sourceProjectId, localAmountCents: projectApps.reduce((sum, app) => sum + app.amountCents, 0),
             ...(projectId === record.sourceProjectId ? { debitCents: record.amountCents } : {}), createdBy: actor.uid, createdByEmail: actor.email, createdAt: now });
         }
@@ -203,6 +206,7 @@ function createGroupedCashDelivery({ db, timestamp }) {
         const origin = access.get(record.sourceProjectId);
         ownedProjectCash(origin, actor, record.cashAccount);
         if (record.cashAccount === 'personal' && record.requestedBy.email !== actor.email) deny();
+        if (record.ctMovementId) fail('Esta salida está vinculada a CT. Requiere conciliación antes de anularla.');
         if (record.mode === settledCashMode) fail('Para esta constancia podés anular la solicitud de firma desde la ficha.');
         if (record.status === 'cancelled') return { status: 'cancelled' };
         const [receipt, movement] = await Promise.all([tx.get(db.doc(`providerCashReceipts/${deliveryReceiptId(record)}`)), tx.get(db.doc(cashMovementPath(record)))]);
@@ -241,7 +245,8 @@ function createGroupedCashDelivery({ db, timestamp }) {
 }
 
 function cashDebitMatches(delivery, movement) {
-  return Boolean(movement?.sharedRecordId === delivery.id && movement.cashAccount === delivery.cashAccount
+  return Boolean((!delivery.holderCash || (movement?.recipientProviderId === delivery.providerId && (movement?.ctMovementId || '') === delivery.ctMovementId))
+    && movement?.sharedRecordId === delivery.id && movement.cashAccount === delivery.cashAccount
     && movement.amount === delivery.amountCents / 100 && movement.providerId === delivery.providerId
     && movement.date === delivery.date && email(movement.fromUserEmail) === delivery.requestedBy.email);
 }
@@ -250,7 +255,7 @@ function applicationMatches(app, row, delivery) {
   const history = list(row?.paymentHistory);
   if (app.kind === 'payment') {
     return row?.providerId === delivery.providerId && history.some(payment =>
-      payment.id === app.applicationId && payment.cashDeliveryId === delivery.id && payment.amount === app.amountCents / 100);
+      (!delivery.holderCash || payment.recipientProviderId === delivery.providerId) && payment.id === app.applicationId && payment.cashDeliveryId === delivery.id && payment.amount === app.amountCents / 100);
   }
   const payment = history.find(payment => payment.id === app.paymentId);
   return payment?.thirdPartyPayerId === delivery.providerId && list(payment.reimbursements).some(refund =>
@@ -273,6 +278,7 @@ async function groupedDeliveryCurrent(db, receipt, tx) {
 
 function view(record, receipt) {
   return { id: record.id, providerId: record.providerId, date: record.date, amountCents: record.amountCents, parts: record.parts,
+    ...(record.ctMovementId ? { linkedToCT: true } : {}),
     ...(record.mode === settledCashMode ? { receiptsOnly: true } : {}),
     sourceProjectName: record.sourceProjectName, boxLabel: record.boxLabel, status: record.status, kind: record.kind,
     applications: record.applications, receiptId: receipt?.id || '', receiptStatus: receipt?.status || record.receiptStatus || 'preparing',

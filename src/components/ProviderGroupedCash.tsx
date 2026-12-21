@@ -15,7 +15,7 @@ type Delivery = {
   id: string; date: string; amountCents: number; sourceProjectName: string; boxLabel: string; status: string;
   applications: Application[]; receiptId: string; receiptStatus: string; fileAvailable: boolean; signed: boolean;
   reportedDifference?: string; receiptError?: string;
-  receiptsOnly?: boolean;
+  receiptsOnly?: boolean; linkedToCT?: boolean;
 };
 type Input = {
   action: 'registerGroupedCashDelivery'; deliveryId: string; providerId: string; sourceProjectId: string; date: string; amount: number;
@@ -255,7 +255,8 @@ export function GroupedCashHistory({ providerId, deliveryId, recorded, onChanged
             const reason = window.prompt('Motivo para anular la solicitud de firma');
             if (reason?.trim()) void act(delivery.id, () => portalAdminRequest({ action: 'cancelCashReceipt', receiptId: delivery.receiptId, reason }));
           }}>Anular solicitud</button>}
-        {!delivery.receiptsOnly && delivery.status !== 'cancelled' && !delivery.signed && (!delivery.receiptId || ['cancelled', 'replaced'].includes(delivery.receiptStatus)) &&
+        {delivery.linkedToCT && <p className="text-slate-600">Salida vinculada a CT. La anulación requiere conciliación.</p>}
+        {!delivery.linkedToCT && !delivery.receiptsOnly && delivery.status !== 'cancelled' && !delivery.signed && (!delivery.receiptId || ['cancelled', 'replaced'].includes(delivery.receiptStatus)) &&
           <button type="button" className={`${secondary} text-rose-700`} disabled={Boolean(busy)} onClick={() => {
             const reason = window.prompt('Motivo para anular la entrega y revertir sus aplicaciones y salida de caja');
             if (reason?.trim()) void act(delivery.id, async () => {

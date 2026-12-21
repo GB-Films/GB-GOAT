@@ -36,7 +36,7 @@ async function recipientFor({ db, tx, providerId, provider, account }) {
 }
 
 function createGroupedCashReceiptService({ db, timestamp, sign, clock, findAccount }) {
-  const ledger = createGroupedCashDelivery({ db, timestamp });
+  const ledger = createGroupedCashDelivery({ db, timestamp, clock });
   const settled = createSettledCashReceipt({ db, timestamp });
   async function request(actor, deliveryId, reissue = false) {
     const delivery = await ledger.load(actor, deliveryId);
@@ -159,13 +159,19 @@ function createGroupedCashReceiptService({ db, timestamp, sign, clock, findAccou
       } catch {
         result = { ...view(delivery), receiptError: 'La entrega quedó registrada. Reintentá la solicitud de firma.' };
       }
-      if (!one) return result;
+      if (!one && !delivery.holderCash) return result;
 
       const [row, movement] = await Promise.all([db.doc(rowPath(delivery.applications[0])).get(),
         db.doc(`projects/${delivery.sourceProjectId}/cashMovements/${delivery.id}`).get()]);
       const { scopedFiles, wire } = require('./projectScopedReads');
       const app = delivery.applications[0];
-      return { ...result, expense: wire(scopedFiles(app.projectId, app.collectionName, { ...row.data(), id: app.itemId })),
+      const expense = scopedFiles(app.projectId, app.collectionName, { ...row.data(), id: app.itemId });
+      if (delivery.holderCash) {
+        const payment = expense.paymentHistory.find(p => p.cashDeliveryId === delivery.id);
+        if (payment) Object.assign(payment, { recipientProviderId: delivery.providerId, recipientName: delivery.providerName,
+          ctMovementId: delivery.ctMovementId });
+      }
+      return { ...result, expense: wire(expense),
         movement: wire({ ...movement.data(), id: movement.id }) };
     },
   };

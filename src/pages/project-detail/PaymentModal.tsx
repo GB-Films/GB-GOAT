@@ -1,3 +1,4 @@
+import { HolderCashForm } from './HolderCashForm';
 import { handleProjectAttachmentLink, projectAttachmentHref } from '../../lib/portalInvoiceLink';
 import { canAccessGeneralCash } from '../../lib/generalCashAccess';
 import { projectAttachmentLink } from '../../lib/projectScopedData';
@@ -731,7 +732,17 @@ export function PaymentModal({
                   }}>{isSubmittingPayment ? 'Verificando comprobantes…' : 'Conciliar pago histórico'}</button>
               </div>
             )}
-          {item.thirdPartyPayoutRequired && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><p className="mb-2">Este trabajo tiene una cuenta de cobro autorizada.</p>{canManagePayments && balance > 0 && uploadAccessScope === 'global_admin' && projectId && item.providerId && <ProviderProfileButton providerId={item.providerId} nested paymentTarget={{ projectId, collectionName, expenseId: item.id }}>Registrar pago</ProviderProfileButton>}</div>}
+          {item.thirdPartyPayoutRequired && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><p className="mb-2">Este trabajo tiene una cuenta de cobro autorizada.</p>{canManagePayments && balance > 0 && uploadAccessScope === 'global_admin' && projectId && item.providerId && <ProviderProfileButton providerId={item.providerId} nested paymentTarget={{ projectId, collectionName, expenseId: item.id }}>Pagar al tercero autorizado</ProviderProfileButton>}
+            {canManagePayments && balance > 0 && uploadAccessScope === 'global_admin' && canAccessGeneralCash(currentUserEmail) && projectId && item.providerId && item.providerName &&
+              <div key={historicalKey}><HolderCashForm projectId={projectId} collectionName={collectionName} itemId={item.id} providerId={item.providerId}
+                name={item.providerName} balance={balance} onRecorded={result => {
+                  onPaymentStateChange(item.id, collectionName, result.expense.paymentHistory, result.expense.paid, {
+                    paymentLocked: result.expense.paymentLocked, paymentAuthorIds: result.expense.paymentAuthorIds,
+                  });
+                  onCashMovementCreated?.(result.movement);
+                  setOpenedCashDelivery(result.id);
+                }} /></div>}
+          </div>}
           {canManagePayments && !item.thirdPartyPayoutRequired && (balance > 0 || isSubmittingPayment || Boolean(paymentError)) && (
             <form onSubmit={async (e) => {
               e.preventDefault();
@@ -1253,7 +1264,7 @@ export function PaymentModal({
                       <div className="flex justify-between items-center">
                         <div className="flex-1">
                           <div className="text-xs font-bold text-slate-900">${payment.amount.toLocaleString('es-AR')}</div>
-                          <div className="text-[9px] text-slate-400 uppercase font-medium">{payment.detail || 'Sin detalle'}</div>
+                          <div className="text-[9px] text-slate-400 uppercase font-medium">{payment.detail || 'Sin detalle'}{payment.recipientName && ' · Recibió ' + payment.recipientName}{payment.ctMovementId && ' · ' + payment.ctMovementId}</div>
                           <div className="mt-1 text-[8px] font-black uppercase tracking-widest text-slate-300">
                             {paymentAuthor ? `Cargado por ${paymentAuthor}` : 'Cargado por usuario no registrado'}
                           </div>
