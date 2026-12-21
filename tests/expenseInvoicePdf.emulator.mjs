@@ -204,6 +204,57 @@ try {
   assert.deepEqual(rechecked.invoicePdfChecks[0].issues, ['amount_mismatch']);
   assert.equal((await db.doc('expenseInvoicePdfApplications/' + hashFiscalInvoice(payload(20))).get()).exists, false);
 
+  const { createDeclarationInvoiceReview } = require('../functions/declarationInvoiceReview');
+  const reviewDeclaration = createDeclarationInvoiceReview(db, check);
+  const decl = db.doc('providerPortalDeclarations/late');
+  const late = await seed('late', payload(30, { issuerCuit: thirdCuit }), { total: 100, paid: true, paymentHistory: [{ amount: 100 }] });
+  const previousBudget = await seed('previous-budget', payload(31, { issuerCuit: thirdCuit }), emptyCost, { collectionName: 'budgetItems' });
+  await late.run();
+  await previousBudget.run();
+  const beforeLate = (await late.ref.get()).data();
+  assert.deepEqual(beforeLate.invoicePdfChecks[0].issues, ['issuer_mismatch']);
+  const template = (await db.doc('providerPortalDeclarations/third-party').get()).data();
+  const content = { ...template.content, workKeys: [late.workKey, previousBudget.workKey, late.workKey, 'bad/path', 'project-fixture/areaExpenses/missing'] };
+  async function transition(ref, value) {
+    const before = await ref.get();
+    await ref.set(value);
+    return { data: { before, after: await ref.get() } };
+  }
+  const signed = { ...template, content };
+  await reviewDeclaration(await transition(decl, { ...signed, status: 'pending' }));
+  await reviewDeclaration(await transition(decl, { ...signed, effectiveRoles: ['payment'] }));
+  assert.equal((await late.ref.get()).data().invoicePdfChecks[0].issuer, null);
+  const activated = await transition(decl, signed);
+  await Promise.all([reviewDeclaration(activated), reviewDeclaration(activated)]);
+  const validated = await late.ref.get();
+  const { invoicePdfChecks, ...unchanged } = validated.data();
+  assert.deepEqual(invoicePdfChecks[0].issues, []);
+  assert.equal(invoicePdfChecks[0].issuer, 'third_party');
+  assert.deepEqual({ ...unchanged, invoicePdfChecks: beforeLate.invoicePdfChecks }, beforeLate);
+  assert.equal((await previousBudget.ref.get()).data().total, 0);
+  assert.deepEqual((await previousBudget.ref.get()).data().invoicePdfChecks[0].issues, ['amount_mismatch']);
+  await reviewDeclaration(activated);
+  assert(validated.updateTime.isEqual((await late.ref.get()).updateTime));
+  await reviewDeclaration(await transition(decl, { ...signed, content: { ...content, workKeys: [late.workKey] } }));
+  assert.deepEqual((await previousBudget.ref.get()).data().invoicePdfChecks[0].issues, ['issuer_mismatch']);
+  const replacement = db.doc('providerPortalDeclarations/replacement');
+  const newer = { ...signed, proof: { ...signed.proof, signedAt: '2026-12-10T12:00:00Z' } };
+  await reviewDeclaration(await transition(replacement, { ...newer, content: { ...content, party: { cuit: issuer, holderCuit: issuer } } }));
+  await reviewDeclaration(activated);
+  assert.deepEqual((await late.ref.get()).data().invoicePdfChecks[0].issues, ['issuer_mismatch']);
+  await reviewDeclaration(await transition(replacement, newer));
+  assert.equal((await late.ref.get()).data().invoicePdfChecks[0].issuer, 'third_party');
+  const revoked = await transition(replacement, { ...newer, status: 'revoked' });
+  await reviewDeclaration(revoked);
+  await reviewDeclaration(activated);
+  assert.deepEqual((await late.ref.get()).data().invoicePdfChecks[0].issues, ['issuer_mismatch']);
+  assert.equal((await db.doc('expenseInvoicePdfApplications/' + hashFiscalInvoice(payload(30, { issuerCuit: thirdCuit }))).get()).exists, false);
+  await late.ref.update({ providerId: 'different' });
+  const moved = await late.ref.get();
+  await reviewDeclaration(revoked);
+  assert(moved.updateTime.isEqual((await late.ref.get()).updateTime));
+  console.log('PASS declaration changes: signed late, scope, replacement, revocation, retry, concurrent delivery and financial integrity.');
+
   const native = await seed('native-duplicate', payload(13));
   await db.doc('providerFiscalKeys/' + hashFiscalInvoice(payload(13))).set({ recordId: 'existing-financial-record' });
   assert.deepEqual((await native.run()).invoicePdfChecks[0].issues, ['duplicate']);

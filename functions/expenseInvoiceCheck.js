@@ -64,7 +64,7 @@ function getPriceUpdate(row, parsed) {
 }
 
 function createExpenseInvoiceCheck({ db, inspectFile, downloadFile, timestamp, readPdf = readExpenseInvoicePdf, clock = () => new Date() }) {
-  return async ({ params, data, reviewOnly = false }) => {
+  return async ({ params, data, reviewOnly = false, declarationReview = false }) => {
     const { projectId, itemId, collectionName } = params;
     if (!['budgetItems', 'areaExpenses'].includes(collectionName) || !data?.after.exists) return;
     const workKey = [projectId, collectionName, itemId].join('/');
@@ -161,6 +161,14 @@ function createExpenseInvoiceCheck({ db, inspectFile, downloadFile, timestamp, r
         const check = { id, attempt, version: INVOICE_REVIEW_VERSION, providerId: row.providerId || '', issues, issuer, applied: Boolean(updatedPrice),
           ...(parsed.number ? { number: parsed.number } : {}),
           ...(parsed.netCents !== undefined ? { netCents: parsed.netCents, vatCents: parsed.vatCents, totalCents: parsed.totalCents } : {}) };
+        if (declarationReview && reviewOnly) {
+          const prior = list(row.invoicePdfChecks).find(item => item.id === id && item.providerId === row.providerId);
+          if (prior) {
+            // Preserve the fact that the original upload set the price.
+            check.applied = prior.applied === true;
+            if (require('node:util').isDeepStrictEqual({ ...prior, attempt }, check)) return;
+          }
+        }
         const currentIds = new Set(documentFiles(row).map(fileKey));
         const invoicePdfChecks = [...list(row.invoicePdfChecks).filter(previous => previous.id !== id && currentIds.has(previous.id)).slice(-29), check];
         const updatedAt = timestamp();
