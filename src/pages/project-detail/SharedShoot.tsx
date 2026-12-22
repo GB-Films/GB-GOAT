@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { providerFinanceRequest } from '../../lib/providerFinance';
 import { parsePaymentAmount } from '../../lib/paymentAmounts';
-import { normalizeSearchText } from '../../lib/identity';
+import { hasOnlyLocalDestination, localPostArea } from '../../lib/shootEntry';
 import { expenseCost, type ShootCost } from '../../lib/projectFinance';
 import { ProjectDialog } from './ProjectDialog';
 import type { AreaExpense } from './types';
@@ -40,7 +40,8 @@ export function IncomingShares({ costs }: { costs: ShootCost[] }) {
   </div>);
 }
 
-export function ShootDialog({ projectId, projectName, state, close, saved }: {
+export function ShootDialog({ projectId, projectName, state, close, saved, addLocal }: {
+  addLocal: () => void;
   projectId: string; projectName: string; state: ShootDialogState; close: () => void; saved: (source: string) => void;
 }) {
   const { area, subcategory = '', collectionName = 'areaExpenses', correction, existing } = state;
@@ -76,7 +77,7 @@ export function ShootDialog({ projectId, projectName, state, close, saved }: {
         setVideos(area ? options.projects : options.candidates);
         setAll(options.all);
         if (area && !modifying) {
-          const post = /^(post|posprodu)/.test(normalizeSearchText(area));
+          const post = localPostArea(area);
           if (correction || options.all && (!post || existing)) setDestination('all');
           else if (post && !existing) setDestination(projectId);
         }
@@ -113,6 +114,18 @@ export function ShootDialog({ projectId, projectName, state, close, saved }: {
     const count = videos!.length;
     return Math.floor(cents / count) + Number(index < cents % count);
   }
+  if (area && existing && !modifying && hasOnlyLocalDestination(projectId, videos, all)) {
+    return <ProjectDialog title={title} onClose={close}>
+      <p className="text-sm">El gasto sigue completo en {projectName}. Para repartirlo, la categoría debe estar en {collectionName === 'budgetItems' ? 'Presu Ppal' : 'Áreas'} en los proyectos vinculados y tenés que poder editarla en cada uno. Si hay subcategoría, también necesitás acceso a ella.</p>
+      <button type="button" className="mt-4 rounded-lg bg-slate-900 px-4 py-2 text-sm text-white" onClick={close}>Entendido</button>
+    </ProjectDialog>;
+  }
+  if (area && !existing && !correction && hasOnlyLocalDestination(projectId, videos, all)) {
+    return <ProjectDialog title={title} onClose={close}>
+      <p className="mb-4 text-sm">En esta categoría solo podés cargar el gasto en {projectName}. Después de ingresar el importe, elegí «Distribuir» si querés repartirlo.</p>
+      <button type="button" className="rounded-lg bg-slate-900 px-4 py-2 text-sm text-white" onClick={addLocal}>Agregar solo en {projectName}</button>
+    </ProjectDialog>;
+  }
   return <ProjectDialog title={title} onClose={() => { if (!busy) close(); }} dismissOnBackdrop={false}>
     <div className="space-y-3 text-sm">
       {!videos && !error && <p>Consultando proyectos…</p>}
@@ -126,7 +139,7 @@ export function ShootDialog({ projectId, projectName, state, close, saved }: {
       {videos && area && <>
         {existing && videos.length === 1 && <p className="rounded-lg bg-amber-50 p-3">No hay otro video habilitado. Revisá permisos, categorías y estado del rodaje.</p>}
         {!all && !existing && <p className="rounded-lg bg-amber-50 p-3">{correction ? 'Para corregir el total necesitás edición en todos los destinos activos.' :
-          'Reparto no disponible. Revisá permisos, estado y área o subcategoría activa en cada video. El proyecto elegido recibe el 100 %.'}</p>}
+          'Elegí un video para asignarle el importe completo.'}</p>}
         {!correction && <fieldset disabled={busy}>
           <legend className="mb-2">¿A qué video corresponde?</legend>
           <div className="flex flex-wrap gap-2">

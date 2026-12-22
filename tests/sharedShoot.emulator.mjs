@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { doc, getDoc, updateDoc, deleteDoc, setDoc } from 'firebase/firestore';
+import { doc, getDoc, updateDoc, deleteDoc, setDoc, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { calculateProjectFinance, calculateProjectResult } from '../src/lib/projectFinance.ts';
 import { BANI_PROVIDER_ID } from '../src/lib/internalBudgetEstimate.ts';
 
@@ -412,6 +412,56 @@ try {
   assert.deepEqual((await destinationProject()).areaExpenseSubcategories,afterCast.areaExpenseSubcategories);
   await call('editor',{...cast,subcategory:'Extras',destination:a,operationId:'extras',description:'Extras'});
   assert.deepEqual((await destinationProject()).areaExpenseSubcategories[area],['Equipo','Elenco','Extras']);
+  // A linked shoot can have Post in different management modes on each video.
+  const postArea = 'Post Producción';
+  const draft = { projectId: a, area: postArea, providerId: '', providerName: '', description: '', unit: 'Unidad',
+    quantity: 1, unitPrice: 0, total: 0, order: 1, createdAt: serverTimestamp() };
+  const localBudget = doc(admin, 'projects/' + a + '/budgetItems/local-post');
+  const parent = doc(admin, 'projects/' + a);
+  await assertSucceeds(runTransaction(admin, async tx => {
+    const root = await tx.get(parent);
+    tx.set(localBudget, draft);
+    tx.update(parent, { budgetRevision: Number(root.data().budgetRevision || 0) + 1, updatedAt: serverTimestamp() });
+  }));
+  assert.equal((await getDoc(localBudget)).data().total, 0);
+  await assertSucceeds(deleteLocalBudget());
+  function deleteLocalBudget() {
+    return runTransaction(admin, async tx => {
+      const root = await tx.get(parent);
+      tx.delete(localBudget);
+      tx.update(parent, { budgetRevision: root.data().budgetRevision + 1, updatedAt: serverTimestamp() });
+    });
+  }
+  await project(a).update({ activeAreas: [area, postArea] });
+  const postOptions = { action: 'shootOptions', projectId: a, area: postArea };
+  const only = await call('admin', postOptions);
+  assert.equal(only.all, false);
+  assert.deepEqual(only.projects.map(p => p.id), [a]);
+  const postPath = 'projects/' + a + '/areaExpenses/local-post';
+  const localDraft = { ...draft, subcategory: '', createdBy: 'admin', createdByEmail: email('admin'),
+    paymentHistory: [], paymentLocked: false, paymentAuthorIds: [], updatedAt: serverTimestamp() };
+  await assertSucceeds(setDoc(doc(admin, postPath), localDraft));
+  await member(a, 'one').set(access);
+  const limited = env.authenticatedContext('one', { email: email('one'), email_verified: true }).firestore();
+  await assertFails(setDoc(doc(limited, postPath + '-denied'), { ...localDraft, createdBy: 'one', createdByEmail: email('one') }));
+  await member(a, 'one').set({ ...access, allowedCategories: [postArea] });
+  await assertSucceeds(setDoc(doc(limited, postPath + '-allowed'), { ...localDraft, createdBy: 'one', createdByEmail: email('one') }));
+  await assertSucceeds(updateDoc(doc(admin, postPath), { description: 'Edición', unitPrice: 600000, total: 600000, updatedAt: serverTimestamp() }));
+  assert.equal((await db.doc(postPath).get()).data().shootShare, undefined);
+  assert.equal((await project(b).collection('areaExpenses').doc('local-post').get()).exists, false);
+  await project(b).update({ activeAreas: [area, postArea] });
+  assert.equal((await call('admin', postOptions)).all, true);
+  const splitPost = await distribution('admin', { ...postOptions, collectionName: 'areaExpenses', itemId: 'local-post' });
+  await call('admin', splitPost);
+  await call('admin', splitPost);
+  const postRow = (await db.doc(postPath).get()).data();
+  assert.equal(postRow.total, 600000);
+  assert.equal(postRow.shootShare.cents, 30000000);
+  const postShares = await project(b).collection('shootCosts').where('itemId', '==', 'local-post').get();
+  assert.equal(postShares.size, 1);
+  assert.equal(postShares.docs[0].data().cents, 30000000);
+  assert.equal((await project(b).collection('areaExpenses').doc('local-post').get()).exists, false);
+  console.log('OK: local Post, asymmetric management, denied collaborator and eligible destinations');
   console.log('OK: shared subcategory creation, access, isolation, retries and audit');
   console.log('OK: V3 legacy + existing + new, paid, payer, authorization, files, roles, losing destination, closed, conflicts, retries and audit');
   console.log('OK: V2 executive costs, summary, permissions, existing budget and paid area, stale preview, new budget and correction');

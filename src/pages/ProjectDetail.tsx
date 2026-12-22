@@ -110,6 +110,7 @@ import {
   normalizeAllowedTabs,
   normalizeProjectRole,
 } from '../lib/projectAccess';
+import { canStartLocalPost, appendCreatedExpense, newerShootRevision, shouldRefreshAfterShootSave } from '../lib/shootEntry';
 import { IncomingShares, LocalShare, ShootDialog, type ShootDialogState } from './project-detail/SharedShoot';
 import { withShootCosts } from '../lib/projectScopedData';
 import { expenseCost, incomingCost, shootCosts, sharedBudgetSpent, useAssignedEstimate, calculateProjectResult, getPaymentTotal } from '../lib/projectFinance';
@@ -993,11 +994,13 @@ export default function ProjectDetail() {
       setProjectLoadError('No se pudo mantener actualizada la estructura o tus permisos. Volvé a intentar.');
     };
     let shootRead = 0;
+    let shootRevision = Number(project?.shootRevision) || 0;
     const stopProject = onSnapshot(doc(db, 'projects', id), snapshot => {
       if (cancelled) return;
       if (!snapshot.exists()) { setProjectLoadError('El proyecto ya no está disponible.'); return; }
       const latest = snapshot.data();
-      if (latest.shootRevision && latest.shootRevision !== rootData?.shootRevision) {
+      if (newerShootRevision(shootRevision, latest.shootRevision)) {
+        shootRevision = latest.shootRevision;
         const request = ++shootRead;
         void withShootCosts({ id, shootRevision: latest.shootRevision }).then(view => {
           if (!cancelled && request === shootRead) setProject((current: any) => current?.id === id ? { ...current, ...view } : current);
@@ -1357,8 +1360,7 @@ export default function ProjectDetail() {
       const projectRef = doc(db, 'projects', id);
       const amountAuditRef = doc(collection(db, 'projects', id, 'activityLog'));
       const nextRevision = await runTransaction(db, async (transaction) => {
-        const projectSnapshot = await transaction.get(projectRef);
-        const latestSnap = await transaction.get(itemRef);
+        const [projectSnapshot, latestSnap] = await Promise.all([transaction.get(projectRef), transaction.get(itemRef)]);
         if (!latestSnap.exists()) throw new Error('EXPENSE_MISSING');
         const nextUpdates = prepareExpenseEdit(latestSnap.data(), updates, {
           isProjectAdmin: true, expectedUpdatedAt: currentItem?.updatedAt,
@@ -1477,9 +1479,9 @@ export default function ProjectDetail() {
     return budgetRef;
   };
 
-  const addEmptyRow = async (area: string) => {
+  const addEmptyRow = async (area: string, localOnly = false) => {
     if (!id || !canEditMainBudget) return;
-    if (project?.shootRevision) {
+    if (project?.shootRevision && !localOnly && !canStartLocalPost(project, area)) {
       setShootDialog({ scope: loadScope, area, collectionName: 'budgetItems' });
       return;
     }
@@ -1501,13 +1503,14 @@ export default function ProjectDetail() {
     };
     try {
       const docRef = await createBudgetItem(newItem);
-      setBudgetItems(items => [...items, { id: docRef.id, ...newItem }]);
-      if (budgetFiltering) setCollapsedBudgetCategories(current => ({ ...current, [area]: false }));
+      setBudgetItems(items => appendCreatedExpense(items, { id: docRef.id, ...newItem }));
+      setCollapsedBudgetCategories(current => ({ ...current, [area]: false }));
       setBudgetFilter('all');
       setBudgetSearch('');
-      showExpenseConfirmation('Nuevo gasto agregado en Presu Ppal');
+      showExpenseConfirmation(project?.shootRevision ? 'Gasto solo en este proyecto. Ingresá el importe para poder elegir Distribuir.' : 'Nuevo gasto agregado en Presu Ppal');
     } catch (e) {
       console.error("Error adding empty row:", e);
+      alert("No se pudo crear la fila. Actualizá el proyecto y revisá si la categoría pasó a Áreas.");
     }
   };
 
@@ -1952,10 +1955,10 @@ export default function ProjectDetail() {
     return `El área "${area}" supera lo asignado por $${overBy.toLocaleString()}. Se guardó igual y el saldo proyectado quedó marcado en rojo.`;
   };
 
-  const addAreaExpense = async (area: string, subcategory = '') => {
+  const addAreaExpense = async (area: string, subcategory = '', localOnly = false) => {
     const cleanSubcategory = cleanAreaExpenseSubcategory(subcategory);
     if (!id || !canEditAreaSubcategory(area, cleanSubcategory)) return;
-    if (project?.shootRevision) {
+    if (project?.shootRevision && !localOnly && !canStartLocalPost(project, area)) {
       setShootDialog({ scope: loadScope, area, subcategory: cleanSubcategory });
       return;
     }
@@ -1989,16 +1992,14 @@ export default function ProjectDetail() {
     };
     try {
       const docRef = await addDoc(collection(db, 'projects', id, 'areaExpenses'), newItem);
-      setAreaExpenses(expenses => [...expenses, { id: docRef.id, ...newItem }]);
+      setAreaExpenses(expenses => appendCreatedExpense(expenses, { id: docRef.id, ...newItem }));
       setAreaExpenseSort('manual');
       if (areaExpenseSearchTerm && !selectedVisibleAreas.includes(area)) setSelectedAreaTabs([...selectedVisibleAreas, area]);
-      if (areaFiltering) {
-        setCollapsedAreas(current => ({ ...current, [area]: false }));
-        setCollapsedAreaSubcategories(current => ({ ...current, [area + '__' + cleanSubcategory]: false }));
-      }
+      setCollapsedAreas(current => ({ ...current, [area]: false }));
+      setCollapsedAreaSubcategories(current => ({ ...current, [area + '__' + cleanSubcategory]: false }));
       setAreaFilter('all');
       setAreaExpenseSearch('');
-      showExpenseConfirmation('Nuevo gasto agregado en Gestión por Áreas');
+      showExpenseConfirmation(project?.shootRevision ? 'Gasto solo en este proyecto. Ingresá el importe para poder elegir Distribuir.' : 'Nuevo gasto agregado en Gestión por Áreas');
       if (!isProjectAdmin) {
         void readScopedProject(id).then(({ areaExpenses }) => {
           const saved = areaExpenses.find(expense => expense.id === docRef.id);
@@ -2007,6 +2008,7 @@ export default function ProjectDetail() {
       }
     } catch (e) {
       console.error("Error adding area expense:", e);
+      alert("No se pudo crear la fila. Revisá tu conexión y el acceso a esta subcategoría.");
     }
   };
 
@@ -5599,6 +5601,12 @@ export default function ProjectDetail() {
       </AnimatePresence>
 
       {id && shootDialog?.scope === loadScope && <ShootDialog projectId={id} projectName={project.name} state={shootDialog}
+        addLocal={() => {
+          if (!shootDialog.area || shootDialog.existing || shootDialog.correction) return;
+          setShootDialog(null);
+          if (shootDialog.collectionName === 'budgetItems') void addEmptyRow(shootDialog.area, true);
+          else void addAreaExpense(shootDialog.area, shootDialog.subcategory, true);
+        }}
         close={() => setShootDialog(null)} saved={source => {
           setShootDialog(null);
           if (linkedId) clearLinked();
@@ -5607,7 +5615,7 @@ export default function ProjectDetail() {
           const budget = shootDialog.collectionName === 'budgetItems';
           if (budget) { setBudgetSearch(''); setBudgetFilter('all'); }
           if (source !== id) navigate('/proyectos/' + source + '?tab=' + (budget ? 'presupuesto' : 'areas'));
-          else setReloadAttempt(attempt => attempt + 1);
+          else if (shouldRefreshAfterShootSave(isProjectAdmin, shootDialog.area)) setReloadAttempt(attempt => attempt + 1);
         }} />}
       {showMobileProjectDetails && canEditProjectOperations && <ProjectDialog title="Rodaje y locación" onClose={() => setShowMobileProjectDetails(false)}>
         <div className="space-y-4">
