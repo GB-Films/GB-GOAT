@@ -563,8 +563,7 @@ function ProviderInviteSession({ token, teamOnboarding }: ProviderInviteProps & 
 
   if (!isTeamOnboarding && !started && !submitted) {
     return <GoatEntryScreen login={{ href: '/login' }}
-      invitation={!loading && invite ? { onStart: startRegistration, checking } : undefined}
-      status={loading ? 'Comprobando invitación…' : undefined}
+      invitation={loading ? 'loading' : invite ? { onStart: startRegistration, checking } : undefined}
       alert={recoveryNotice || error} />;
   }
 

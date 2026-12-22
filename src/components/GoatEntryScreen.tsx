@@ -12,7 +12,7 @@ const infoLink = 'rounded-sm text-slate-600 underline decoration-slate-300 under
 
 export function GoatEntryScreen({ login, invitation, status, alert }: {
   login?: LoginAction;
-  invitation?: InvitationAction;
+  invitation?: InvitationAction | 'loading';
   status?: string;
   alert?: ReactNode;
 }) {
@@ -24,12 +24,17 @@ export function GoatEntryScreen({ login, invitation, status, alert }: {
           <img src={`${baseUrl}gb-films-logo.png`} alt="GB Films" className="mx-auto size-16 rounded-xl bg-black object-contain [@media(max-height:450px)]:size-11" />
           <h1 id="goat-entry-title" className="mt-3 text-3xl font-bold tracking-tight text-slate-950 [@media(max-height:450px)]:mt-2 [@media(max-height:450px)]:text-2xl">GB GOAT</h1>
           <p className="mt-1.5 text-sm text-slate-600">
-            {invitation ? 'Tenés una invitación para registrar tu ficha.' : 'Usá tu cuenta de Google para ingresar.'}
+            {invitation ? 'Alta de proveedor' : 'Usá tu cuenta de Google para ingresar.'}
           </p>
         </header>
 
         <div className="mt-5 grid gap-2.5 [@media(max-height:450px)]:mt-3">
-          {invitation && (
+          {invitation === 'loading' ? (
+            <p role="status" className="flex min-h-[6.125rem] items-center justify-center gap-2 text-sm text-slate-600">
+              <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />
+              Comprobando invitación…
+            </p>
+          ) : invitation && (
             <button type="button" onClick={invitation.onStart} disabled={invitation.checking} className={`${button} ${primary}`}>
               {invitation.checking
                 ? <LoaderCircle aria-hidden="true" className="size-4 shrink-0 animate-spin" />
@@ -37,7 +42,12 @@ export function GoatEntryScreen({ login, invitation, status, alert }: {
               {invitation.checking ? 'Comprobando invitación…' : 'Darme de alta como proveedor'}
             </button>
           )}
-          {login && ('href' in login ? (
+          {login && invitation !== 'loading' && (invitation?.checking ? (
+            <button type="button" disabled className={`${button} ${secondary}`}>
+              <LogIn aria-hidden="true" className="size-4 shrink-0" />
+              Ingresar al sistema
+            </button>
+          ) : 'href' in login ? (
             <Link to={login.href} className={`${button} ${invitation ? secondary : primary}`}>
               <LogIn aria-hidden="true" className="size-4 shrink-0" />
               Ingresar al sistema
