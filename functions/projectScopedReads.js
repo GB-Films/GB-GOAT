@@ -112,7 +112,8 @@ function scopedFiles(projectId, collectionName, item) {
   const next = fields(item, expenseFields);
   if (Array.isArray(item.invoicePdfChecks)) {
     next.invoicePdfChecks = item.invoicePdfChecks.map(check =>
-      fields(check, ['id', 'providerId', 'issues', 'issuer', 'applied', 'number', 'netCents', 'vatCents', 'totalCents']));
+      ({ ...fields(check, ['id', 'shared', 'providerId', 'issues', 'issuer', 'applied', 'number', 'netCents', 'vatCents', 'totalCents']),
+        ...(check.arca ? { arca: fields(check.arca, ['issuer', 'invoice', 'issuerAt', 'invoiceAt', 'exhausted', 'classification', 'issuerReason', 'relationship', 'recordMismatch']) } : {}) }));
   }
   if (list(item.sharedPaymentRecords).length) next.hasSharedExpensePayments = true;
   next.paymentDatesVersion = paymentDatesVersion(item);

@@ -47,11 +47,36 @@ const invoiceStorage = {
     }
   },
 };
+// Activation requires a reviewed server-side WSAA ticket provider. No automatic
+// secret discovery, public endpoint, or scheduled execution without it.
+const enableArca = process.env.GOAT_ARCA_ENABLED === 'true';
+const { createArcaReview } = require('./arcaReview');
+const arca = createArcaReview({ db, enabled: enableArca });
+if (enableArca) {
+  const cert = defineSecret('GOAT_ARCA_WSAA_CERT_PEM');
+  const key = defineSecret('GOAT_ARCA_WSAA_KEY_PEM');
+  const getTicket = require('./arcaWsaa').createWsaa({
+    material: () => ({ certificatePem: cert.value(), keyPem: key.value() }),
+  });
+  const client = require('./arcaSoap').createArcaClient({ getTicket });
+  const bridge = require('./arcaPrivate');
+  exports.verifyArcaFiscal = onRequest({
+    serviceAccount: bridge.identity, invoker: [bridge.caller],
+    secrets: [cert, key], timeoutSeconds: 45, maxInstances: 1, concurrency: 4,
+  }, bridge.handler(client));
+  const worker = createArcaReview({ db, client: bridge.remote, storage: invoiceStorage });
+  exports.reviewArcaBatch = require('firebase-functions/v2/scheduler').onSchedule({
+    schedule: 'every 5 minutes', timeoutSeconds: 150, memory: '512MiB', maxInstances: 1, concurrency: 1,
+    serviceAccount: bridge.caller,
+  }, async () => { await worker.batch(); });
+}
+
 exports.createCashSubdelivery = require('./cashSubdeliveryEntrypoint').createCashSubdelivery;
 exports.manageProviderFinance = onCall({ timeoutSeconds: 60, maxInstances: 2 }, createProviderFinanceHandler({
   db,
   invoiceStorage,
-  reviewExpenseInvoices: event => checkExpenseInvoice(event),
+  arca,
+  reviewExpenseInvoices: reviewAndQueue,
   timestamp: () => admin.firestore.FieldValue.serverTimestamp(),
   bucketName: () => admin.storage().bucket().name,
   readMetadata: async path => (await admin.storage().bucket().file(path).getMetadata())[0].metadata,
@@ -120,11 +145,15 @@ exports.reviewDeclarationInvoices = onDocumentWritten({
   timeoutSeconds: 540, memory: '1GiB', concurrency: 1, maxInstances: 2, retry: true,
 }, require('./declarationInvoiceReview').createDeclarationInvoiceReview(db, checkExpenseInvoice));
 
+async function reviewAndQueue(event) {
+  await checkExpenseInvoice(event);
+  await arca.changed(event);
+}
 function reviewExpenseInvoices(collectionName) {
   return onDocumentWritten({
     document: 'projects/{projectId}/' + collectionName + '/{itemId}', database: '(default)',
     timeoutSeconds: 120, memory: '512MiB', concurrency: 2, maxInstances: 2, retry: true,
-  }, event => checkExpenseInvoice({ data: event.data, params: { ...event.params, collectionName } }));
+  }, event => reviewAndQueue({ data: event.data, params: { ...event.params, collectionName } }));
 }
 exports.reviewAreaExpenseInvoice = reviewExpenseInvoices('areaExpenses');
 exports.reviewBudgetItemInvoice = reviewExpenseInvoices('budgetItems');

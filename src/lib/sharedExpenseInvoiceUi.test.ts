@@ -85,7 +85,7 @@ test('digital PDF status is visible on the invoice icon and in the mobile docume
   const props = { item, scope, canManage: false, canRemove: false, uploadingInvoice: false, uploadingReceipt: false, generatingLink: false,
     onUploadInvoice() {}, onUploadReceipt() {}, onRemoveInvoice() {}, onRemoveReceipt() {}, onCreateInvoiceLink() {} };
   const desktop = renderToStaticMarkup(createElement(ExpenseInvoiceCell, props));
-  assert.match(desktop, /title="Factura verificada · Importe sin IVA/);
+  assert.match(desktop, /title="Controles internos correctos · Importe sin IVA/);
   assert.match(desktop, /lucide-check/);
   const moved = renderToStaticMarkup(createElement(ExpenseInvoiceCell, { ...props, item: { ...item, total: 90 } }));
   assert.match(moved, /Factura para revisar/);
@@ -96,7 +96,7 @@ test('digital PDF status is visible on the invoice icon and in the mobile docume
   assert.match(mobileDifference, /Se conservó el valor de la fila/);
   assert.match(mobileDifference, /Importe de la fila[^"]*90,00/);
   const corrected = renderToStaticMarkup(createElement(ExpenseInvoiceCell, { ...props, item: { ...persistedDifference, total: 100 } }));
-  assert.match(corrected, /Factura verificada/);
+  assert.match(corrected, /Controles internos correctos/);
   assert.doesNotMatch(corrected, /Factura para revisar/);
   const invalid = { ...item, invoicePdfChecks: [{ ...check, applied: false, issues: ['issuer_mismatch', 'recipient_mismatch'] }] };
   const mobile = renderToStaticMarkup(createElement(ExpenseDocumentsPanel, { ...props, item: invalid }));

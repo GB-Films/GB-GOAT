@@ -87,6 +87,11 @@ test('recompone un PDF con glifos sueltos y conserva separaciones entre columnas
 
   const withColumns = invoiceA.map(line => line.replace(' Comp.', '|Comp.'));
   assert.deepEqual(await readExpenseInvoicePdf(await fragmented([withColumns, withColumns, withColumns])), expected);
+  const fiscal = await fragmented([[...withColumns, 'Fecha de emision: 12/12/2026', 'CAE: 12345678901234']]);
+  assert.deepEqual(await readExpenseInvoicePdf(fiscal), expected);
+  assert.deepEqual(await readExpenseInvoicePdf(fiscal, { forArca: true }), {
+    ...expected, arca: { mode: 'CAE', authorization: '12345678901234', date: '20261212' },
+  });
   const incorrect = withColumns.map(line => line.replace('20-12345678-6', '20-12345678-7'));
   assert((await readExpenseInvoicePdf(await fragmented([incorrect]))).issue);
   const splitRecipient = withColumns.map(line => line.replace(GRAN_BERTA_CUIT, GRAN_BERTA_CUIT.slice(0, 5) + '|' + GRAN_BERTA_CUIT.slice(5)));
