@@ -153,3 +153,29 @@ test('WSAA signs only the ephemeral login request, isolates services, caches in 
   const restarted = createWsaa({ material, transport: async () => wrap('<s:Fault>alreadyAuthenticated</s:Fault>') });
   await assert.rejects(restarted('wscdc', GRAN_BERTA_CUIT), /^Error: WSAA_UNAVAILABLE$/);
 });
+
+test('private bridge accepts only fiscal inputs, uses authenticated fixed transport and fails closed', async () => {
+  const { remote, handler } = require('./arcaPrivate');
+  const calls = [];
+  const invoke = handler(async (kind, input) => { calls.push([kind, input]); return 'confirmed'; });
+  const res = { set() {}, status(n) { this.code = n; return this; }, end() {}, json(v) { this.value = v; } };
+  const run = body => invoke({ method: 'POST', is: () => true, body }, res);
+  for (const input of [{ ...req, DocNroReceptor: issuer }, { ...req, extra: 'x' }, { ...req, CbteTipo: '<x>' }, {}]) {
+    await run({ kind: 'invoice', input });
+    assert.equal(res.code, 400);
+  }
+  await run({ kind: 'issuer', input: issuer, path: 'unrelated' });
+  assert.equal(calls.length, 0);
+  const request = async (url, options) => {
+    assert.equal(options.redirect, 'error');
+    if (url.startsWith('http://metadata.google.internal/')) return new Response('example', { headers: { 'Metadata-Flavor': 'Google' } });
+    assert.equal(url, 'https://us-central1-gb-goat.cloudfunctions.net/verifyArcaFiscal');
+    assert.equal(options.headers.Authorization, 'Bearer example');
+    await run(JSON.parse(options.body));
+    return Response.json(res.value);
+  };
+  assert.equal(await remote('invoice', req, request), 'confirmed');
+  assert.deepEqual(calls, [['invoice', req]]);
+  assert.equal(await remote('issuer', issuer, async () => new Response('', { status: 403 })), 'retry');
+  assert.equal(await remote('issuer', issuer, async () => { throw Error(); }), 'retry');
+});

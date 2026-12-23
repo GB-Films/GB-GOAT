@@ -59,11 +59,15 @@ if (enableArca) {
     material: () => ({ certificatePem: cert.value(), keyPem: key.value() }),
   });
   const client = require('./arcaSoap').createArcaClient({ getTicket });
-  const worker = createArcaReview({ db, client, storage: invoiceStorage });
+  const bridge = require('./arcaPrivate');
+  exports.verifyArcaFiscal = onRequest({
+    serviceAccount: bridge.identity, invoker: [bridge.caller],
+    secrets: [cert, key], timeoutSeconds: 45, maxInstances: 1, concurrency: 4,
+  }, bridge.handler(client));
+  const worker = createArcaReview({ db, client: bridge.remote, storage: invoiceStorage });
   exports.reviewArcaBatch = require('firebase-functions/v2/scheduler').onSchedule({
     schedule: 'every 5 minutes', timeoutSeconds: 150, memory: '512MiB', maxInstances: 1, concurrency: 1,
-    serviceAccount: 'goat-arca-worker@gb-goat.iam.gserviceaccount.com',
-    secrets: [cert, key],
+    serviceAccount: bridge.caller,
   }, async () => { await worker.batch(); });
 }
 
