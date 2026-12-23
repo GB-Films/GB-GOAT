@@ -73,6 +73,16 @@ test('current registry reasons and explicit rejection stay independent from revi
 test('WSCDC correlates every echoed field, distinguishes rejection, observations and service errors', () => {
   const result = xml => classify('invoice', req, xml);
   assert.equal(result(response('A')), 'confirmed');
+  const empty = '<Events><Evt><Code>0</Code></Evt></Events>';
+  assert.equal(result(response('A', empty)), 'confirmed');
+  assert.equal(result(response('A', empty + '<Observaciones><Obs>1</Obs></Observaciones>')), 'review');
+  assert.equal(result(response('A', empty, { ...req, ImpTotal: '0' })), 'retry');
+  assert.equal(result(response('A', empty + '<Errors><Err>1</Err></Errors>')), 'retry');
+  for (const event of [empty.replace('0', '1'), empty.replace('0', '00'), empty + empty,
+    empty.replace('</Evt>', '<Msg>warning</Msg></Evt>'), empty.replace('</Evt>', '<Msg/></Evt>'),
+    empty.replace('</Events>', '<Evt><Code>0</Code></Evt></Events>'), '<Events/>']) {
+    assert.equal(result(response('A', event)), 'retry');
+  }
   assert.equal(result(response('R', '<Observaciones><Obs>1</Obs></Observaciones>')), 'rejected');
   assert.equal(result(response('A', '<Observaciones><Obs>1</Obs></Observaciones>')), 'review');
   for (const k of Object.keys(req)) assert.equal(result(response('A', '', { ...req, [k]: '0' })), 'retry');
@@ -100,6 +110,7 @@ test('WSAA signs only the ephemeral login request, isolates services, caches in 
   cert.sign(keys.privateKey, forge.md.sha256.create());
   const material = () => ({ certificatePem: forge.pki.certificateToPem(cert), keyPem: forge.pki.privateKeyToPem(keys.privateKey) });
   let now = Date.now();
+  let alter = x => x;
   const services = [];
   const getTicket = createWsaa({ material, clock: () => now, transport: async (service, xml) => {
     assert.equal(service.url, 'https://wsaa.afip.gov.ar/ws/services/LoginCms');
@@ -110,10 +121,12 @@ test('WSAA signs only the ephemeral login request, isolates services, caches in 
     assert(cert.publicKey.verify(digest, msg.rawCapture.signerInfos[0].value.at(-1).value));
     const request = new XMLParser().parse(data).loginTicketRequest;
     services.push(request.service);
-    const result = '<loginTicketResponse><header><uniqueId>' + request.header.uniqueId +
+    const result = '<loginTicketResponse><header><source>CN=wsaa, O=AFIP, C=AR, SERIALNUMBER=CUIT 33693450239</source>' +
+      '<destination>SERIALNUMBER=CUIT ' + GRAN_BERTA_CUIT + ', CN=goat</destination>' +
+      '<generationTime>' + new Date(now).toISOString() + '</generationTime><uniqueId>0' +
       '</uniqueId><expirationTime>' + new Date(now + 3600000).toISOString() +
       '</expirationTime></header><credentials><token>fixture</token><sign>dummy</sign></credentials></loginTicketResponse>';
-    return wrap('<loginCmsResponse><loginCmsReturn>' + result.replaceAll('<', '&lt;').replaceAll('>', '&gt;') + '</loginCmsReturn></loginCmsResponse>');
+    return wrap('<loginCmsResponse><loginCmsReturn>' + alter(result).replaceAll('<', '&lt;').replaceAll('>', '&gt;') + '</loginCmsReturn></loginCmsResponse>');
   } });
   const client = createArcaClient({ getTicket, transport: async (endpoint, xml) => {
     assert(!xml.includes('PRIVATE KEY'));
@@ -130,6 +143,13 @@ test('WSAA signs only the ephemeral login request, isolates services, caches in 
   assert.equal(await client('invoice', req), 'confirmed');
   assert.equal(services.length, 3);
   await assert.rejects(getTicket('unauthorized', GRAN_BERTA_CUIT), /WSAA_SCOPE/);
+  for (const [from, to] of [['CN=goat', 'CN=wrong'], ['CN=wsaa', 'CN=fake'], ['<uniqueId>0', '<uniqueId>4294967296'],
+    ['<uniqueId>0', '<uniqueId>-1'], ['<generationTime>', '<generationTime>invalid'], ['<expirationTime>', '<expirationTime>invalid'],
+    ['<generationTime>202', '<generationTime>209']]) {
+    alter = x => x.replace(from, to);
+    await assert.rejects(getTicket('ws_sr_constancia_inscripcion', GRAN_BERTA_CUIT), /WSAA_UNAVAILABLE/);
+    now += 60001;
+  }
   const restarted = createWsaa({ material, transport: async () => wrap('<s:Fault>alreadyAuthenticated</s:Fault>') });
   await assert.rejects(restarted('wscdc', GRAN_BERTA_CUIT), /^Error: WSAA_UNAVAILABLE$/);
 });

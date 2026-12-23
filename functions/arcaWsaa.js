@@ -6,6 +6,12 @@ const { post } = require('./arcaSoap');
 const endpoint = { url: 'https://wsaa.afip.gov.ar/ws/services/LoginCms', action: '' };
 const parser = new XMLParser({ removeNSPrefix: true, parseTagValue: false });
 const minute = 60000;
+function ticketTime(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return NaN;
+  const day = value.slice(0, 10);
+  return new Date(day).toISOString().slice(0, 10) === day ? Date.parse(value) : NaN;
+}
+
 function parse(xml) {
   if (typeof xml !== 'string' || xml.length > 524288 || /<!DOCTYPE|<!ENTITY/i.test(xml)
       || XMLValidator.validate(xml) !== true) throw Error('WSAA_XML');
@@ -52,9 +58,17 @@ function createWsaa({ material, transport = post, clock = Date.now }) {
         const soap = parse(await transport(endpoint, body)).Envelope?.Body;
         if (!soap || soap.Fault) throw Error();
         const ticket = parse(soap.loginCmsResponse?.loginCmsReturn).loginTicketResponse;
-        const expiry = Date.parse(ticket?.header?.expirationTime);
+        const header = ticket?.header;
+        const issued = ticketTime(header?.generationTime);
+        const expiry = ticketTime(header?.expirationTime);
+        const received = clock();
         const { token, sign } = ticket?.credentials || {};
-        if (ticket?.header?.uniqueId !== String(id) || !Number.isFinite(expiry) || expiry < clock() + minute
+        // WSAA assigns its own unsigned ID to the response.
+        if (header?.source !== 'CN=wsaa, O=AFIP, C=AR, SERIALNUMBER=CUIT 33693450239'
+          || header.destination !== 'SERIALNUMBER=CUIT ' + GRAN_BERTA_CUIT + ', CN=goat'
+          || typeof header.uniqueId !== 'string' || !/^\d{1,10}$/.test(header.uniqueId) || Number(header.uniqueId) > 0xffffffff
+          || !Number.isFinite(issued) || !Number.isFinite(expiry) || issued > received + minute
+          || issued < now - 5 * minute || expiry <= issued || expiry <= received + minute
           || typeof token !== 'string' || !token.trim() || typeof sign !== 'string' || !sign.trim()) throw Error();
         slot.until = expiry - minute;
         return { token, sign };

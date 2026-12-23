@@ -62,6 +62,7 @@ if (enableArca) {
   const worker = createArcaReview({ db, client, storage: invoiceStorage });
   exports.reviewArcaBatch = require('firebase-functions/v2/scheduler').onSchedule({
     schedule: 'every 5 minutes', timeoutSeconds: 150, memory: '512MiB', maxInstances: 1, concurrency: 1,
+    serviceAccount: 'goat-arca-worker@gb-goat.iam.gserviceaccount.com',
     secrets: [cert, key],
   }, async () => { await worker.batch(); });
 }

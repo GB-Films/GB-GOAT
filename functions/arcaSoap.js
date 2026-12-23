@@ -66,7 +66,9 @@ function classify(kind, input, xml, detailed = false) {
     return 'active';
   }
   const result = body.ComprobanteConstatarResponse?.ComprobanteConstatarResult;
-  if (!result || result.Errors || result.Events) return 'retry';
+  if (!result || result.Errors) return 'retry';
+  // WSCDC also sends this exact placeholder when there is no event message.
+  if (result.Events !== undefined && JSON.stringify(result.Events) !== '{"Evt":{"Code":"0"}}') return 'retry';
   const echo = result.CmpResp;
   if (!echo || !Object.entries(input).every(([key, value]) => key === 'ImpTotal'
     ? typeof echo[key] === 'string' && /^\d+(\.\d{1,2})?$/.test(echo[key]) && Number(echo[key]).toFixed(2) === value
