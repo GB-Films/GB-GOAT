@@ -27,7 +27,18 @@ function unique(values) {
   return distinct.length === 1 ? distinct[0] : undefined;
 }
 
-function parsePage(page) {
+// Explicit opt-in: keep the authorization code in worker memory only.
+function arcaFields(text) {
+  const codes = [...text.matchAll(/\b(CAEA?)\s*(?:(?:NRO\.?|N[°º])\s*)?:?\s*(\d{14})\b/g)];
+  const dates = [...text.matchAll(/\bFECHA\s+(?:DE\s+)?EMISION\s*:?\s*(\d{2})[/-](\d{2})[/-](\d{4})\b/g)];
+  const code = unique(codes.map(m => m[1] + ':' + m[2]));
+  const date = unique(dates.map(m => m[3] + '-' + m[2] + '-' + m[1]));
+  if (!code || !date || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) return null;
+  const [mode, authorization] = code.split(':');
+  return { mode, authorization, date: date.replaceAll('-', '') };
+}
+
+function parsePage(page, forArca) {
   const text = normalize(page);
   const otherDocument = page.split(/\r?\n/).map(normalize).some(line =>
     /^(?:NOTA DE (?:CREDITO|DEBITO)|PRESUPUESTO|(?:FACTURA )?PROFORMA)(?:\s+[ABCM])?(?:\s*(?:(?:N[°º]|NRO\.?|NUMERO)\s*:?\s*)?\d+(?:\s*-\s*\d+)?|\s+(?:COD|NRO)\b.*)?$/.test(line)
@@ -79,12 +90,13 @@ function parsePage(page) {
   const taxValid = Number.isSafeInteger(totalCents) && Number.isSafeInteger(vatCents) && vatCents >= 0 && totalCents > vatCents
     && netReconciled && !conflict;
   return { number, issuerCuit, recipientCuit, hasIdentification, foreign, taxValid,
+    ...(forArca ? { arca: arcaFields(text) } : {}),
     ...(taxValid ? { totalCents, vatCents, netCents: totalCents - vatCents } : {}) };
 }
 
-function readInvoicePages(pages) {
+function readInvoicePages(pages, { forArca = false } = {}) {
   if (!pages.some(page => page.replace(/\s/g, '').length > 20)) return { issue: 'no_text' };
-  const parsed = pages.map(parsePage).filter(Boolean);
+  const parsed = pages.map(page => parsePage(page, forArca)).filter(Boolean);
   const complete = parsed.filter(page => page.hasIdentification);
   if (!complete.length || new Set(parsed.map(page => page.number)).size !== 1) return { issue: 'unrecognized' };
   const first = complete[0];
@@ -94,7 +106,7 @@ function readInvoicePages(pages) {
   if (!validCuit(recipientCuit)) return { issue: 'recipient_unreadable', issuerCuit, number };
   if (first.foreign) return { issue: 'foreign_currency', issuerCuit, recipientCuit, number };
   if (!first.taxValid) return { issue: 'ambiguous_amount', issuerCuit, recipientCuit, number };
-  return { issuerCuit, recipientCuit, number, netCents: first.netCents, vatCents: first.vatCents, totalCents: first.totalCents };
+  return { ...(forArca ? { arca: first.arca } : {}), issuerCuit, recipientCuit, number, netCents: first.netCents, vatCents: first.vatCents, totalCents: first.totalCents };
 }
 
 // Electronic A layout with a header folio and a labelled totals table.
@@ -167,7 +179,7 @@ function visualText(items, joinGlyphs = false) {
   }).join('\n');
 }
 
-async function readExpenseInvoicePdf(bytes) {
+async function readExpenseInvoicePdf(bytes, options) {
   if (bytes.length > MAX_PDF_BYTES || bytes.subarray(0, 5).toString() !== '%PDF-') return { issue: 'invalid_pdf' };
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
   const resources = dirname(require.resolve('pdfjs-dist/package.json')).replace(/\\/g, '/');
@@ -184,9 +196,9 @@ async function readExpenseInvoicePdf(bytes) {
       pages.push(visualText(items));
       glyphPages.push(visualText(items, true));
     }
-    const standard = readInvoicePages(pages);
+    const standard = readInvoicePages(pages, options);
     if (!['unrecognized', 'issuer_unreadable', 'recipient_unreadable'].includes(standard.issue)) return standard;
-    const restored = readInvoicePages(glyphPages);
+    const restored = readInvoicePages(glyphPages, options);
     const recovered = !restored.issue ? restored : readElectronicACopies(glyphPages);
     if (!recovered) return standard;
     for (const field of ['issuerCuit', 'recipientCuit', 'number']) {

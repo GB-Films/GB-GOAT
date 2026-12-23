@@ -30,6 +30,7 @@ import { CashPaymentReceiptButton } from '../../components/CashPaymentReceiptBut
 import { CashDeliveryParts, cashPartsFromForm, GroupedCashHistory } from '../../components/ProviderGroupedCash';
 import { portalAdminRequest } from '../../lib/providerPortal';
 import { requestRecordedCashReceipt } from '../../lib/cashPaymentReceipts';
+import { ArcaPaymentNotice } from '../../components/ArcaPaymentNotice';
 import { ProjectDialog } from './ProjectDialog';
 
 const formatDate = (dateString: string | any) => {
@@ -712,6 +713,7 @@ export function PaymentModal({
             </div>
           </div>
 
+          {projectId && canManagePayments && balance > 0 && <ArcaPaymentNotice targets={[{ projectId, collectionName, itemId: item.id }]} />}
           {canReconcileHistorical && historicalPreview && (
               <div className="space-y-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">
                 <p>Conciliación histórica del {formatDate(historicalPreview.date)} por ${(historicalPreview.amountCents / 100).toLocaleString('es-AR', { minimumFractionDigits: 2 })}.</p>

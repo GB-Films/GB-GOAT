@@ -4,6 +4,7 @@ import { getPaymentTotal } from '../../lib/projectFinance';
 import { isInternalBudgetEstimate } from '../../lib/internalBudgetEstimate';
 import { moneyCents } from '../../lib/sharedAllocations';
 import { sharedInvoiceReferences } from '../../lib/sharedExpenseInvoices';
+import { arcaStatus } from '../../lib/arcaReview';
 import { invoicePdfStatus } from './InvoicePdfStatus';
 
 const states = {
@@ -36,8 +37,15 @@ export function ExpensePayment({ item, disabled, onClick }: { item: any; disable
 
 export function invoiceWarning(item: any) {
   const statuses = getExpenseInvoices(item).map(invoice => invoicePdfStatus(item, invoice));
+  const arca = (item.invoicePdfChecks || []).filter((check: any) => check.providerId === (item.providerId || '') &&
+    (check.shared ? sharedInvoiceReferences(item).some(f => f.id === check.id) : statuses.some(s => s?.check === check)))
+    .map((check: any) => arcaStatus(check.arca, check.issuer === 'third_party'))
+    .reduce((top: ReturnType<typeof arcaStatus>, status: ReturnType<typeof arcaStatus>) =>
+      status && status.priority > (top?.priority ?? 0) ? status : top, null);
+  if (arca?.rejected) return arca.label;
   if (statuses.some(status => status?.tone === 'error')) return 'Revisar datos fiscales';
   if (statuses.some(status => status?.rowAmount)) return 'Importe distinto';
+  if (arca) return arca.label;
   return statuses.some(status => status?.tone === 'review') ? 'Revisar factura' : '';
 }
 
