@@ -145,6 +145,37 @@ async function changeDistribution({ db, tx, actor, input, ids, choices, missingG
     return { all: choices.length === ids.length, projects: choices.map(id => label(id, scopes.get(id).project)),
       version: revision, amountCents: cents, description, currentDestination };
   }
+  if (input.action === 'editShootDescription') {
+    const nextText = typeof input.description === 'string' ? input.description.trim() : '';
+    if (!nextText || nextText.length > 4000) fail('Escribí una descripción de hasta 4000 caracteres.');
+    if (!validId(input.operationId) || ![...before.keys()].every(id => choices.includes(id))) deny();
+    const attempt = db.doc('sharedShootRequests/' + digest([actor.uid, input.operationId]));
+    const retry = (await tx.get(attempt)).data();
+    const signature = allocationKey(ids, previous, row, nextText, cents, collectionName);
+    if (retry) {
+      if (!matches(retry) || retry.action !== input.action || retry.version !== input.version ||
+          retry.signature !== signature || nextText !== description) stale();
+      return { source, itemId: ref.id, repeated: true };
+    }
+    if (input.version !== revision || nextText === description) stale();
+    const reservation = db.doc('sharedShootOperations/' + signature);
+    if (reservation.id !== old.id) {
+      if ((await tx.get(reservation)).exists) fail('Ya hay un gasto con ese concepto e importe en el reparto.');
+      tx.delete(old.ref);
+      tx.create(reservation, { ...old.data(), signature });
+    }
+    const trace = { action: input.action, collectionName, itemId: ref.id, createdBy: actor.uid, createdAt: now };
+    tx.create(attempt, { ...trace, source, signature, version: revision, before: description, after: nextText });
+    tx.update(ref, { description: nextText, updatedAt: now });
+    for (const id of before.keys()) {
+      const project = root(db, id);
+      if (id !== source) tx.update(project.collection('shootCosts').doc(peerId), { description: nextText });
+      tx.update(project, { shootRevision: FieldValue.increment(1),
+        ...(budget ? { budgetRevision: FieldValue.increment(1) } : {}) });
+      tx.create(project.collection('activityLog').doc(), { ...trace, action: 'shoot_description_updated', ...row });
+    }
+    return { source, itemId: ref.id };
+  }
   const targets = input.destination === 'all' ? ids : [input.destination];
   if (!targets.every(id => choices.includes(id)) || !validId(input.operationId)) deny();
   if (cents < targets.length || input.amountCents !== cents || input.description !== description.trim()) stale();
@@ -229,7 +260,8 @@ async function sharedShoot(db, actor, input) {
   const budget = collectionName === 'budgetItems';
   const canUse = budget ? budgetEditable : editable;
   const distributing = action === 'distributeShootExpense';
-  const modifying = action === 'redistributeShootExpense' || (action === 'shootOptions' && input.modify === true);
+  const editing = action === 'editShootDescription';
+  const modifying = editing || action === 'redistributeShootExpense' || (action === 'shootOptions' && input.modify === true);
   const existingRow = modifying || distributing || (action === 'shootOptions' && input.itemId !== undefined);
   if (!['areaExpenses', 'budgetItems'].includes(collectionName) || budget && row.subcategory
     || existingRow && !validId(input.itemId)) deny();
@@ -290,7 +322,7 @@ async function sharedShoot(db, actor, input) {
     const all = choices.length === ids.length;
     const correcting = action === 'correctShootExpense';
     const together = correcting || input.destination === 'all';
-    if (action !== 'shootOptions' && (together ? !all : !choices.includes(input.destination))) deny();
+    if (!editing && action !== 'shootOptions' && (together ? !all : !choices.includes(input.destination))) deny();
     const source = together || existingRow || action === 'shootOptions' ? projectId : input.destination;
     const expenses = root(db, source).collection(collectionName);
     if (correcting && !validId(input.itemId)) deny();
@@ -302,7 +334,7 @@ async function sharedShoot(db, actor, input) {
       if (!original || original.area !== row.area || (original.subcategory || '') !== row.subcategory
         || original.projectId && original.projectId !== projectId || !canUse(own, original)) deny();
       // A cost-only redistribution never edits the expense details or payment records.
-      if (!modifying && !own.admin && !canEditScopedExpensePayments(original, actor)) deny();
+      if ((!modifying || editing) && !own.admin && !canEditScopedExpensePayments(original, actor)) deny();
       if (original.economicNature === 'internal_estimate' || isInternalBudgetEstimate(original)
         || original.currency && original.currency !== 'ARS') fail('Sólo se pueden distribuir gastos reales en pesos.');
       version = digest([projectId, collectionName, ref.id, snapshot.updateTime.seconds, snapshot.updateTime.nanoseconds]);
@@ -416,7 +448,7 @@ async function sharedShoot(db, actor, input) {
   } catch (error) {
     // A competing commit can close a query transaction without returning Firestore's retryable ABORTED code.
     // Replay once with the same request key and recheck all rights, version and reservations.
-    if (action !== 'redistributeShootExpense' || error.code !== 3 || error.details !== 'Transaction is invalid or closed.') throw error;
+    if ((action !== 'redistributeShootExpense' && !editing) || error.code !== 3 || error.details !== 'Transaction is invalid or closed.') throw error;
     return db.runTransaction(transact);
   }
 }

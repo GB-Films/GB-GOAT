@@ -112,7 +112,7 @@ function createProviderFinanceHandler({ db, timestamp, verifyFile, readFile, buc
     const user = await db.doc(`users/${request.auth.uid}`).get();
     const input = request.data || {};
     const actor = { uid: request.auth.uid, email: String(request.auth.token.email).trim().toLowerCase() };
-    if (['shootCandidates', 'configureShoot', 'shootOptions', 'addShootExpense', 'distributeShootExpense', 'redistributeShootExpense', 'correctShootExpense', 'shootCosts'].includes(input.action)) {
+    if (['shootCandidates', 'configureShoot', 'shootOptions', 'addShootExpense', 'distributeShootExpense', 'redistributeShootExpense', 'editShootDescription', 'correctShootExpense', 'shootCosts'].includes(input.action)) {
       if (request.auth.token.email_verified !== true) deny();
       return require('./sharedShoot').sharedShoot(db, actor, input);
     }

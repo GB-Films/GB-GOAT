@@ -4156,6 +4156,7 @@ export default function ProjectDetail() {
       : canEditAreaExpense(item) && (isProjectAdmin || canEditScopedExpenseDetails(item, user?.uid || '', currentUserEmail));
     const state = { scope: loadScope, area: item.area, subcategory: item.subcategory, collectionName };
     if (item.shootShare) return <LocalShare item={item}
+      edit={editable ? () => setShootDialog({ ...state, existing: item, editDescription: true }) : undefined}
       modify={(budget ? editable : canEditAreaExpense(item)) ? () => setShootDialog({ ...state, existing: item }) : undefined}
       correct={editable ? () => setShootDialog({ ...state, correction: item }) : undefined} />;
     return editable && Number(item.total) > 0 && <button type="button"
