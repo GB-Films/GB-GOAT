@@ -8,7 +8,7 @@ import { ProjectDialog } from './ProjectDialog';
 import type { AreaExpense } from './types';
 
 type Video = { id: string; name: string };
-export type ShootDialogState = { scope: string; area?: string; subcategory?: string; collectionName?: 'budgetItems' | 'areaExpenses'; existing?: AreaExpense; correction?: AreaExpense };
+export type ShootDialogState = { scope: string; editDescription?: boolean; area?: string; subcategory?: string; collectionName?: 'budgetItems' | 'areaExpenses'; existing?: AreaExpense; correction?: AreaExpense };
 const money = (value: number) => value.toLocaleString('es-AR', { style: 'currency', currency: 'ARS' });
 const field = 'mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm';
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'No se pudo verificar el rodaje. Volvé a intentar.';
@@ -19,10 +19,12 @@ export function localChoices(videos: Video[], all: boolean) {
   return choices;
 }
 
-export function LocalShare({ item, correct, modify }: { item: AreaExpense; correct?: () => void; modify?: () => void }) {
+export function LocalShare({ item, correct, modify, edit }: { item: AreaExpense; edit?: () => void; correct?: () => void; modify?: () => void }) {
   if (!item.shootShare) return null;
   return <div className="mt-1 flex flex-wrap gap-2 text-xs text-indigo-800">
     <span>Rodaje · Parte local <b>{money(expenseCost(item))}</b> de {money(item.total)}</span>
+    {edit && <button type="button" className="rounded border border-indigo-200 bg-white px-2 py-1 font-semibold hover:bg-indigo-50"
+      onClick={edit}>Editar descripción</button>}
     {modify && <button type="button" className="rounded border border-indigo-200 bg-indigo-50 px-2 py-1 font-semibold hover:bg-indigo-100"
       onClick={modify}>Modificar reparto</button>}
     {correct && item.shootShare.cents > 0 && item.shootShare.cents < Math.round(item.total * 100) && !item.shootShare.distributed && !item.paymentHistory?.length && !item.paid && !item.invoice && !item.invoices?.length &&
@@ -44,7 +46,7 @@ export function ShootDialog({ projectId, projectName, state, close, saved, addLo
   addLocal: () => void;
   projectId: string; projectName: string; state: ShootDialogState; close: () => void; saved: (source: string) => void;
 }) {
-  const { area, subcategory = '', collectionName = 'areaExpenses', correction, existing } = state;
+  const { editDescription, area, subcategory = '', collectionName = 'areaExpenses', correction, existing } = state;
   const modifying = !!existing?.shootShare;
   const [current, setCurrent] = useState('');
   const [version, setVersion] = useState('');
@@ -66,7 +68,7 @@ export function ShootDialog({ projectId, projectName, state, close, saved, addLo
         const options = result as { all: boolean; projects: Video[]; currentDestination?: string; candidates: Video[]; version: string; amountCents: number; description: string };
         if (existing) {
           if (!options.version || Math.round(existing.total * 100) !== options.amountCents
-            || (existing.description || '') !== options.description) throw Error('Cambió la fila. Actualizá el proyecto para volver a distribuirla.');
+            || (existing.description || '') !== options.description) throw Error('Cambió la fila. Actualizá el proyecto para continuar.');
           if (modifying) {
             if (!options.currentDestination) throw Error('Actualizá GOAT para revisar el reparto vigente.');
             setCurrent(options.currentDestination);
@@ -83,7 +85,7 @@ export function ShootDialog({ projectId, projectName, state, close, saved, addLo
         }
       }).catch(reason => {
         if (active) setError(modifying && String(reason?.code).includes('permission-denied')
-          ? 'Para modificar el reparto necesitás permiso de edición en el origen y en cada destino actual. Revisá también que estén abiertos y la categoría esté habilitada.'
+          ? 'Para editar un gasto compartido necesitás permiso de edición en el origen y en cada destino actual. Revisá también que estén abiertos y la categoría esté habilitada.'
           : errorMessage(reason));
       });
     return () => { active = false; };
@@ -91,7 +93,7 @@ export function ShootDialog({ projectId, projectName, state, close, saved, addLo
   const cents = Math.round(parsePaymentAmount(amount) * 100);
   const validAmount = /^(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?$|^\d+\.\d{1,2}$/.test(amount) && cents > 0 && cents <= 1e12;
   const shared = destination === 'all';
-  const valid = videos && (area ? (!correction || all) && !!destination && (existing ? !!version && destination !== (modifying ? current : projectId) : !!concept.trim())
+  const valid = editDescription ? modifying && !!version && !!concept.trim() && concept.trim() !== existing?.description && concept.trim().length <= 4000 : videos && (area ? (!correction || all) && !!destination && (existing ? !!version && destination !== (modifying ? current : projectId) : !!concept.trim())
     && validAmount && cents >= (shared ? videos.length : 1)
     && (!correction || cents !== Math.round(correction.total * 100)) : selected.length > 0 && selected.length <= 7);
   async function submit() {
@@ -99,7 +101,10 @@ export function ShootDialog({ projectId, projectName, state, close, saved, addLo
     setBusy(true);
     setError('');
     try {
-      const response = await providerFinanceRequest(area ? {
+      const response = await providerFinanceRequest(editDescription && existing ? {
+        action: 'editShootDescription', projectId, area, subcategory, collectionName,
+        itemId: existing.id, version, operationId, description: concept.trim(),
+      } : area ? {
         action: modifying ? 'redistributeShootExpense' : existing ? 'distributeShootExpense' : correction ? 'correctShootExpense' : 'addShootExpense',
         projectId, area, subcategory, collectionName, ...(existing ? { itemId: existing.id, version } : {}),
         destination, description: concept.trim(), amountCents: cents, operationId,
@@ -108,6 +113,20 @@ export function ShootDialog({ projectId, projectName, state, close, saved, addLo
       saved(response.source || projectId);
     } catch (reason) { setError(errorMessage(reason)); setBusy(false); }
   }
+  if (editDescription) return <ProjectDialog title="Editar descripción del gasto compartido" onClose={close}>
+    <p className="text-sm text-slate-600">La descripción se actualiza en todos los proyectos del reparto. El importe, los pagos y el reparto se mantienen.</p>
+    <label className="mt-3 block text-sm font-semibold">Descripción
+      <textarea autoFocus className={field} rows={3} maxLength={4000} value={concept} disabled={busy}
+        onChange={event => setConcept(event.target.value)} />
+    </label>
+    {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
+    <div className="mt-4 flex justify-end gap-2">
+      <button type="button" disabled={busy} onClick={close} className="rounded-lg border px-3 py-2 text-sm">Cancelar</button>
+      <button type="button" disabled={busy || !valid} onClick={submit} className="rounded-lg bg-indigo-700 px-3 py-2 text-sm text-white disabled:opacity-50">
+        {busy ? 'Guardando…' : 'Guardar descripción'}
+      </button>
+    </div>
+  </ProjectDialog>;
   const title = !area ? 'Configurar rodaje compartido' : modifying ? 'Modificar reparto · ' + area : existing ? 'Distribuir gasto · ' + area : correction ? 'Corregir el total del rodaje' : 'Nuevo gasto · ' + area;
   function part(target: string, video: Video, index: number) {
     if (target !== 'all') return target === video.id ? cents : 0;

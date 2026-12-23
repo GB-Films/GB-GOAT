@@ -327,8 +327,47 @@ try {
   await call('admin',await change('admin',direction,'all',b));
   assert.deepEqual(await finances(),initial);
   assert.deepEqual(businessFields((await director.get()).data()),paidBudget);
+  const rename = async (uid, opt, description) => {
+    const preview = await call(uid,{...opt,modify:true});
+    return {...opt,action:'editShootDescription',operationId:'edit-'+(++changeId),description,version:preview.version};
+  };
+  for(const [opt,ref] of [[direction,director],[priorOptions,paidRef]]) {
+    const oldRow = (await ref.get()).data();
+    const edit = await rename('admin', opt, 'Actualizado '+opt.itemId);
+    await denied(call('editor',edit));
+    await denied(call('none',edit));
+    await denied(call('admin',edit,false));
+    await assert.rejects(call('admin',{...edit,description:' '}));
+    const peer = (await project(a).collection('shootCosts').where('itemId','==',opt.itemId).get()).docs[0];
+    const snap = peer.data();
+    await peer.ref.update({description:'concurrent'});
+    await assert.rejects(call('admin',edit));
+    await peer.ref.update({description:snap.description});
+    await assert.rejects(call('admin',edit));
+    const fresh = await rename('admin',opt,edit.description);
+    await call('admin',fresh);
+    assert.equal((await call('admin',fresh)).repeated,true);
+    const live = (await ref.get()).data();
+    assert.deepEqual(live,{...oldRow,description:fresh.description,updatedAt:live.updatedAt});
+    assert.deepEqual((await peer.ref.get()).data(),{...snap,description:fresh.description});
+    await call('admin',await rename('admin',opt,oldRow.description));
+    assert.equal((await call('admin',{...opt,modify:true})).description,oldRow.description);
+  }
+  assert.deepEqual(await finances(),initial);
   const sub = await call('editor',{...add,description:'Sonido',subcategory:'Equipo',operationId:'sub'});
   const subOptions = {...v1,itemId:sub.itemId,subcategory:'Equipo'};
+  const editSub = await rename('editor',subOptions,'Viaje de ida');
+  await member(b,'editor').update({excludedSubcategories:[area+'||Equipo']});
+  await denied(call('editor',editSub));
+  await member(b,'editor').set(access);
+  await denied(call('one',editSub));
+  await project(b).update({status:'Cerrado'});
+  await denied(call('editor',editSub));
+  await project(b).update({status:'Presupuesto'});
+  await call('editor',editSub);
+  await assert.rejects(call('editor',{...editSub,operationId:'another-edit',description:'stale'}));
+  assert.equal((await project(b).collection('shootCosts').doc(sub.itemId).get()).data().description,'Viaje de ida');
+  console.log('OK: shared description, both collections, immutable payments, conflict, permissions, retries and projections');
   const subMove = await change('editor',subOptions,a,'all');
   await member(b,'editor').update({excludedSubcategories:[area+'||Equipo']});
   await denied(call('editor',subMove));
